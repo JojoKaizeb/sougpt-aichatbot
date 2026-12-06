@@ -18,56 +18,6 @@ for (const width of [320, 360, 390, 768, 1024, 1440])
       ),
     ).toBe(true);
   });
-test("preview executes in an opaque sandbox with network restrictions", async ({
-  page,
-}) => {
-  await page.goto("/");
-  await page.evaluate(() => {
-    const frame = document.createElement("iframe");
-    frame.src = "http://localhost:5174";
-    frame.sandbox.add("allow-scripts", "allow-same-origin");
-    document.body.append(frame);
-    addEventListener("message", (e) => {
-      if (e.origin === "http://localhost:5174" && e.data.kind === "ready")
-        frame.contentWindow!.postMessage(
-          {
-            kind: "render",
-            source: {
-              title: "Isolated",
-              type: "html",
-              entrypoint: "app.html",
-              files: { "app.html": "<p>Sandbox test</p>" },
-            },
-          },
-          e.origin,
-        );
-    });
-  });
-  const inner = page.frameLocator("iframe").frameLocator("iframe");
-  await expect(inner.locator("p")).toHaveText("Sandbox test");
-  const node = inner.locator("p");
-  expect(
-    await node.evaluate(() => {
-      try {
-        void localStorage.length;
-        return false;
-      } catch {
-        return true;
-      }
-    }),
-  ).toBe(true);
-  expect(
-    await node.evaluate(async () => {
-      try {
-        await fetch("http://localhost:5173/");
-        return false;
-      } catch {
-        return true;
-      }
-    }),
-  ).toBe(true);
-});
-
 test("homepage shows account choices before Supabase is configured", async ({
   page,
 }) => {

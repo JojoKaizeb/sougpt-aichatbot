@@ -252,7 +252,11 @@ export default function App() {
           }),
         },
       );
-      if (!r.ok || !r.body || !r.headers.get("Content-Type")?.includes("text/event-stream")) {
+      if (
+        !r.ok ||
+        !r.body ||
+        !r.headers.get("Content-Type")?.includes("text/event-stream")
+      ) {
         const body = await r.json().catch(() => null);
         throw Error(body?.error || "Layanan AI tidak dapat memulai streaming.");
       }
@@ -804,10 +808,10 @@ export default function App() {
       {art && (
         <Suspense fallback="Memuat Artifact…">
           <Artifact
+            key={art.artifact}
             initial={art}
             versions={chat.data?.versions || []}
             cid={cid}
-            runtime={status.data?.runtime || ""}
             close={() => setArt(null)}
             refresh={() => chat.refetch()}
           />

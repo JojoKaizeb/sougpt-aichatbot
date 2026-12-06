@@ -4,15 +4,13 @@
   "type": "module",
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "vite apps/web --host localhost",
-    "web": "vite apps/web --host localhost",
-    "runtime": "node apps/artifact-runtime/prepare.mjs && vite apps/artifact-runtime --port 5174 --strictPort",
-    "build:web": "tsc --noEmit && vite build apps/web",
-    "build": "tsc --noEmit && node apps/artifact-runtime/prepare.mjs && vite build apps/web && vite build apps/artifact-runtime",
+    "dev": "node apps/web/prepare-artifact.mjs && vite apps/web --host localhost",
+    "web": "pnpm dev",
+    "build:web": "tsc --noEmit && node apps/web/prepare-artifact.mjs && vite build apps/web",
+    "build": "pnpm build:web",
     "test": "vitest run tests/unit",
     "e2e": "playwright test",
-    "lint": "eslint apps packages supabase/functions tests",
-    "build:artifact": "node apps/artifact-runtime/prepare.mjs && vite build apps/artifact-runtime"
+    "lint": "eslint apps packages supabase/functions tests"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",

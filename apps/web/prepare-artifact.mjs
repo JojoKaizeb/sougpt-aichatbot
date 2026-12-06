@@ -3,7 +3,7 @@ import { copyFile, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 const req = createRequire(import.meta.url),
-  dir = "apps/artifact-runtime/public/vendor";
+  dir = "apps/web/public/artifact-vendor";
 await mkdir(dir, { recursive: true });
 await copyFile(
   join(dirname(req.resolve("mermaid/package.json")), "dist/mermaid.min.js"),
@@ -16,7 +16,7 @@ await build({
     outDir: dir,
     emptyOutDir: false,
     lib: {
-      entry: "apps/artifact-runtime/react.ts",
+      entry: "apps/web/src/artifact/react.ts",
       name: "SouReact",
       formats: ["iife"],
       fileName: () => "react.js",

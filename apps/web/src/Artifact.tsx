@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { X, RotateCw, Maximize2, Download, Copy, Square } from "lucide-react";
 import { api, type Version } from "./data";
+import { createPreview } from "./artifact/preview";
 import { download } from "../../../packages/utils/download";
 const Editor = lazy(() => import("@uiw/react-codemirror"));
 const Markdown = lazy(() => import("./Markdown"));
@@ -8,14 +9,12 @@ export default function Artifact({
   initial,
   versions,
   cid,
-  runtime,
   close,
   refresh,
 }: {
   initial: Version;
   versions: Version[];
   cid: string;
-  runtime: string;
   close: () => void;
   refresh: () => Promise<unknown>;
 }) {
@@ -30,25 +29,41 @@ export default function Artifact({
     [key, reload] = useState(0),
     [running, setRunning] = useState(true),
     [error, setError] = useState(""),
+    [preview, setPreview] = useState<{
+      source: typeof source;
+      key: number;
+      document: string;
+    } | null>(null),
     [baseVersion, setBase] = useState(latest.version);
   const frame = useRef<HTMLIFrameElement>(null),
     panel = useRef<HTMLElement>(null);
-  const safe = runtime && new URL(runtime).origin !== location.origin;
   useEffect(() => {
-    if (!running || tab !== "Preview" || !safe || source.type === "markdown")
-      return;
+    if (!running || tab !== "Preview" || source.type === "markdown") return;
+    const controller = new AbortController();
+    void createPreview(source, controller.signal).then(
+      (document) => {
+        if (!controller.signal.aborted) setPreview({ source, key, document });
+      },
+      (error) => {
+        if (!controller.signal.aborted) setError(String(error));
+      },
+    );
+    return () => {
+      controller.abort();
+      setPreview(null);
+    };
+  }, [source, key, running, tab]);
+  const activePreview =
+    preview?.source === source && preview.key === key ? preview : null;
+  useEffect(() => {
+    if (!activePreview || !running || tab !== "Preview") return;
     let beat = Date.now();
     const receive = (e: MessageEvent) => {
-      if (e.origin !== runtime || e.source !== frame.current?.contentWindow)
+      if (e.origin !== "null" || e.source !== frame.current?.contentWindow)
         return;
-      if (e.data?.kind === "ready")
-        frame.current?.contentWindow?.postMessage(
-          { kind: "render", source },
-          runtime,
-        );
       if (e.data?.kind === "heartbeat") beat = Date.now();
       if (e.data?.kind === "error" && typeof e.data.detail === "string")
-        setError(e.data.detail);
+        setError(e.data.detail.slice(0, 400));
     };
     window.addEventListener("message", receive);
     const timer = setInterval(() => {
@@ -62,7 +77,7 @@ export default function Artifact({
       clearInterval(timer);
       window.removeEventListener("message", receive);
     };
-  }, [runtime, source, key, running, tab, safe]);
+  }, [activePreview, running, tab]);
   function select(v: Version) {
     setCurrent(v);
     setSource(v.source);
@@ -202,17 +217,17 @@ export default function Artifact({
               <Markdown text={source.files[file]} />
             </Suspense>
           </div>
-        ) : safe ? (
+        ) : activePreview ? (
           <iframe
             key={key}
             title="Preview Artifact"
-            sandbox="allow-scripts allow-same-origin"
+            sandbox="allow-scripts"
             referrerPolicy="no-referrer"
             ref={frame}
-            src={runtime}
+            srcDoc={activePreview.document}
           />
         ) : (
-          <p>Origin preview belum dikonfigurasi.</p>
+          !error && <p>Memuat preview…</p>
         )
       ) : (
         <p>Preview dihentikan.</p>

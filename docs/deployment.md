@@ -1,6 +1,6 @@
 # Deploy SouGPT dengan Supabase dan Netlify
 
-SouGPT memakai Netlify untuk workspace dan situs Artifact yang terpisah. Satu Supabase Edge Function menangani streaming AI, perubahan percakapan, lampiran, admin, dan webhook. Supabase Auth menangani sesi. Riwayat percakapan dibaca melalui fungsi PostgreSQL dengan Row Level Security.
+SouGPT memakai satu situs Netlify untuk workspace dengan preview Artifact lokal di browser. Satu Supabase Edge Function menangani streaming AI, perubahan percakapan, lampiran, admin, dan webhook. Supabase Auth menangani sesi. Riwayat percakapan dibaca melalui fungsi PostgreSQL dengan Row Level Security.
 
 ## 1. Pakai proyek Supabase yang sudah ada
 
@@ -13,16 +13,11 @@ Di **SQL Editor**, jalankan dua berkas ini secara berurutan sebagai pemilik proy
 
 Migrasi membuat objek yang belum ada, mempertahankan data, paket, dan konfigurasi model yang sudah tersimpan, serta menambahkan kebijakan akses riwayat dan Storage. Biarkan skema `sougpt` di luar daftar **Exposed schemas**. Frontend mengakses fungsi riwayat di skema `public`. Jika memakai CLI untuk mencatat histori migrasi, jalankan `npx supabase db push --linked` setelah `link` sebagai pengganti SQL Editor.
 
-## 2. Siapkan situs Artifact
+## 2. Preview Artifact
 
-Jika situs Artifact sudah ada, gunakan kembali dan pastikan `VITE_APP_ORIGIN` saat build cocok dengan workspace produksi. Untuk menerbitkan build baru dari macOS, jalankan dari root repo dengan Node.js 24 dan pnpm 11.25.0. Ganti origin contoh sesuai situs Anda.
+Build workspace menyertakan paket React dan Mermaid untuk preview. Artefak HTML, CSS, JavaScript, dan SVG memakai berkas lokal. React dan TypeScript dikompilasi di worker lalu dieksekusi di iframe bersandbox dengan origin opaque. Preview membatasi permintaan jaringan dengan CSP. Impor modul pada preview berasal dari berkas Artifact dan paket React yang disertakan. Preview tetap tunduk pada batas CPU dan perilaku keamanan browser.
 
-```sh
-pnpm install --frozen-lockfile
-VITE_APP_ORIGIN=https://chatbot-sougpt.netlify.app pnpm build:artifact
-```
-
-Unggah `apps/artifact-runtime/dist` pada halaman **Deploys** di situs Netlify khusus Artifact. Situs ini harus punya origin HTTPS berbeda dari workspace. Jika mengatur `frame-ancestors` pada server Artifact, gunakan origin workspace. Artifact tetap berjalan melalui iframe bersandbox dan memvalidasi origin pesan.
+Setelah workspace baru terbit dan preview terverifikasi, situs Artifact lama dapat dinonaktifkan. Build baru tidak memerlukan konfigurasi `VITE_APP_ORIGIN` atau rahasia `ARTIFACT_RUNTIME_ORIGIN`.
 
 ## 3. Konfigurasi Supabase Edge Function
 
@@ -31,7 +26,6 @@ Masukkan variabel berikut di **Supabase Dashboard → Edge Functions → Secrets
 | Nama | Sumber nilai | Sensitif | Kebutuhan |
 | --- | --- | --- | --- |
 | `APP_ORIGIN` | Origin workspace dari Netlify | Tidak | Wajib untuk produksi |
-| `ARTIFACT_RUNTIME_ORIGIN` | Origin situs Artifact dari Netlify | Tidak | Wajib untuk preview produksi |
 | `BANGUNWEB_API_KEY` | Dashboard BangunWeb | Ya | Wajib untuk chat AI |
 | `BANGUNWEB_MODEL` | ID model Vivace yang valid di BangunWeb | Tidak | Wajib jika ID Vivace belum tersimpan di panel admin |
 | `BANGUNWEB_BASE_URL` | Dokumentasi BangunWeb. Default `https://router.bangunweb.com/v1` | Tidak | Opsional |
@@ -64,7 +58,6 @@ Di Netlify, hubungkan repositori ke situs workspace dan pilih branch `main`. Gun
 | Workspace `VITE_SUPABASE_ANON_KEY` | Builds | Publishable key atau legacy anon key dari Supabase **API Keys** | Tidak | Wajib |
 | Workspace `VITE_GOOGLE_OAUTH` | Builds | Isi `true` setelah mengatur Google OAuth di Supabase | Tidak | Opsional |
 | Workspace `NODE_VERSION` | Builds | `24`, sudah ditetapkan di `netlify.toml` | Tidak | Wajib untuk build |
-| Artifact `VITE_APP_ORIGIN` | Builds | Origin workspace produksi, atau berikan saat build manual | Tidak | Wajib untuk produksi |
 
 ## 5. Berikan akses admin pertama
 
@@ -116,7 +109,7 @@ Jika memakai Stripe, arahkan webhook ke `https://<project-ref>.supabase.co/funct
 
 ## 7. Uji produksi
 
-1. Buka `https://<project-ref>.supabase.co/functions/v1/sougpt/status`. Periksa `accountConfigured`, origin Artifact, dan ketersediaan Vivace. Akses `/functions/v1/sougpt/api/account` tanpa sesi harus mendapat 401.
+1. Buka `https://<project-ref>.supabase.co/functions/v1/sougpt/status`. Periksa `accountConfigured` dan ketersediaan Vivace. Akses `/functions/v1/sougpt/api/account` tanpa sesi harus mendapat 401.
 2. Daftar, konfirmasi email, masuk, lalu muat ulang halaman. Buat percakapan, periksa token tampil bertahap, klik **Hentikan**, dan verifikasi jawaban parsial setelah muat ulang.
 3. Masuk dengan akun kedua dan pastikan percakapan akun pertama tidak terlihat. Uji kuota, akses admin, lampiran, preview dan revisi Artifact.
 4. Verifikasi cron di **Integrations → Cron** dan periksa log Edge Function setelah jadwal pertama.

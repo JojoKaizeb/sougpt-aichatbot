@@ -38,7 +38,6 @@ app.onError((e, c) => {
 app.get("/status", async (c) =>
   c.json({
     models: await models(),
-    runtime: env.ARTIFACT_RUNTIME_ORIGIN,
     checkout: billingReady(),
     accountConfigured: !!auth && !!env.SUPABASE_DB_URL,
   }),

@@ -27,7 +27,6 @@ export type Model = {
 };
 export type Status = {
   models: Model[];
-  runtime: string;
   checkout: boolean;
   accountConfigured: boolean;
 };

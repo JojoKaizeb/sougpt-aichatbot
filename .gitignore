@@ -7,7 +7,7 @@ dist
 .DS_Store
 playwright-report
 test-results
-apps/artifact-runtime/public/vendor/
+apps/web/public/artifact-vendor/
 .pnpm-store/
 supabase/.temp/
 supabase/.branches/
