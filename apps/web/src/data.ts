@@ -1,15 +1,18 @@
 import { create } from "zustand";
 import type { Message, Source } from "../../../packages/contracts";
 export const base =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:3001";
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.DEV ? "http://localhost:3001" : "");
 export const store = create<{
   token: string;
   email: string;
-  auth: (token: string, email: string) => void;
+  displayName: string;
+  auth: (token: string, email: string, displayName: string) => void;
 }>((set) => ({
   token: "",
   email: "",
-  auth: (token, email) => set({ token, email }),
+  displayName: "",
+  auth: (token, email, displayName) => set({ token, email, displayName }),
 }));
 export type Model = {
   id: string;

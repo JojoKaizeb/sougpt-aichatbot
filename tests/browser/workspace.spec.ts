@@ -67,3 +67,25 @@ test("preview executes in an opaque sandbox with network restrictions", async ({
     }),
   ).toBe(true);
 });
+
+test("homepage shows account choices before Supabase is configured", async ({
+  page,
+}) => {
+  await page.route("**/status", (route) =>
+    route.fulfill({ json: { models: [], accountConfigured: false } }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Daftar", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByRole("heading", { name: "Buat akun SouGPT" }),
+  ).toBeVisible();
+  await expect(dialog.getByLabel("Email")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Daftar", exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Masuk", exact: true }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Masuk ke SouGPT" }),
+  ).toBeVisible();
+});

@@ -11,7 +11,14 @@ if (publicAuth)
   void client().then((c) =>
     c.auth.onAuthStateChange((event, s) => {
       if (event === "SIGNED_OUT") cache.clear();
-      store.getState().auth(s?.access_token || "", s?.user.email || "");
+      const name: unknown = s?.user.user_metadata?.display_name;
+      store
+        .getState()
+        .auth(
+          s?.access_token || "",
+          s?.user.email || "",
+          typeof name === "string" ? name.trim().slice(0, 40) : "",
+        );
       if (event === "PASSWORD_RECOVERY") location.hash = "reset-password";
     }),
   );

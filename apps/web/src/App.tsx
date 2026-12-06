@@ -83,9 +83,11 @@ export default function App() {
     cid = location.pathname.match(/^\/c\/([\w-]+)$/)?.[1] || "",
     cache = useQueryClient(),
     token = store((s) => s.token),
-    email = store((s) => s.email);
+    email = store((s) => s.email),
+    displayName = store((s) => s.displayName);
   const [drawer, setDrawer] = useState(() => innerWidth >= 840),
     [modal, setModal] = useState(""),
+    [authMode, setAuthMode] = useState<"Masuk" | "Daftar">("Masuk"),
     [search, setSearch] = useState(""),
     [model, setModel] = useState("vivace"),
     [menu, setMenu] = useState(false),
@@ -406,6 +408,10 @@ export default function App() {
       report(e);
     }
   }
+  function openAuth(mode: "Masuk" | "Daftar") {
+    setAuthMode(mode);
+    setModal("Akun");
+  }
   const hits = history.data?.pages.flat() || [];
   return (
     <div className="workspace">
@@ -477,7 +483,7 @@ export default function App() {
         </button>
         <button className="profile" onClick={() => setModal("Akun")}>
           <UserRound />
-          {email || "Masuk ke akun"}
+          {displayName || email || "Masuk ke akun"}
           <ChevronRight size={14} />
         </button>
       </aside>
@@ -518,6 +524,14 @@ export default function App() {
               </div>
               <h1>Apa yang ingin Anda buat?</h1>
               <p>Mulai percakapan dengan SouGPT.</p>
+              {!token && (
+                <div className="welcome-auth">
+                  <button className="primary" onClick={() => openAuth("Masuk")}>
+                    Masuk
+                  </button>
+                  <button onClick={() => openAuth("Daftar")}>Daftar</button>
+                </div>
+              )}
               <div className="suggestions">
                 {prompts.map(([Icon, label, text]) => (
                   <button
@@ -846,6 +860,8 @@ export default function App() {
               </div>
             ) : (
               <Account
+                key={modal + authMode}
+                initialMode={authMode}
                 section={modal}
                 theme={theme}
                 setTheme={setTheme}

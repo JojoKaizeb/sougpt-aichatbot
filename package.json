@@ -8,6 +8,8 @@
     "web": "vite apps/web --host localhost",
     "runtime": "node apps/artifact-runtime/prepare.mjs && vite apps/artifact-runtime --port 5174 --strictPort",
     "api": "tsx watch apps/api/src/server.ts",
+    "build:web": "tsc --noEmit && vite build apps/web",
+    "admin:grant": "node --import tsx apps/api/src/grant-admin.ts",
     "build": "tsc --noEmit && node apps/artifact-runtime/prepare.mjs && vite build apps/web && vite build apps/artifact-runtime",
     "start": "tsx apps/api/src/server.ts",
     "test": "vitest run tests/unit",

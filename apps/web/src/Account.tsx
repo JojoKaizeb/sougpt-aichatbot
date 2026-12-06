@@ -27,6 +27,7 @@ export default function Account({
   open,
   configured,
   checkout,
+  initialMode,
 }: {
   section: string;
   theme: string;
@@ -34,13 +35,16 @@ export default function Account({
   open: (s: string) => void;
   configured: boolean;
   checkout: boolean;
+  initialMode: "Masuk" | "Daftar";
 }) {
   const token = store((s) => s.token),
     email = store((s) => s.email),
+    displayName = store((s) => s.displayName),
+    [name, setName] = useState(""),
     [address, setAddress] = useState(""),
     [password, setPassword] = useState(""),
     [mode, setMode] = useState(
-      location.hash === "#reset-password" ? "Ubah sandi" : "Masuk",
+      location.hash === "#reset-password" ? "Ubah sandi" : initialMode,
     ),
     [msg, setMsg] = useState(""),
     [busy, setBusy] = useState(false),
@@ -73,7 +77,10 @@ export default function Account({
         ? await sb.auth.signUp({
             email: address,
             password,
-            options: { emailRedirectTo: redirectTo },
+            options: {
+              emailRedirectTo: redirectTo,
+              data: { display_name: name.trim() },
+            },
           })
         : mode === "Reset sandi"
           ? await sb.auth.resetPasswordForEmail(address, { redirectTo })
@@ -106,24 +113,47 @@ export default function Account({
           <button onClick={() => open("Akun")}>
             Masuk untuk mengatur instruksi
           </button>
-        ) : !configured ? (
-          <p role="status">
-            Layanan akun belum dikonfigurasi. Administrator perlu menghubungkan
-            Supabase dan database.
-          </p>
         ) : (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void run(account);
+              if (configured) void run(account);
             }}
             className="stack"
           >
+            <h3>
+              {mode === "Daftar"
+                ? "Buat akun SouGPT"
+                : mode === "Masuk"
+                  ? "Masuk ke SouGPT"
+                  : mode}
+            </h3>
+            {!configured && (
+              <p role="status">
+                Layanan masuk belum terhubung. Anda masih bisa melihat
+                workspace.
+              </p>
+            )}
+            {mode === "Daftar" && (
+              <label>
+                Nama tampilan
+                <input
+                  type="text"
+                  autoComplete="nickname"
+                  maxLength={40}
+                  value={name}
+                  disabled={!configured}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+            )}
             {mode !== "Ubah sandi" && (
               <label>
                 Email
                 <input
                   type="email"
+                  autoComplete="email"
+                  disabled={!configured}
                   required
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
@@ -135,6 +165,10 @@ export default function Account({
                 Kata sandi
                 <input
                   type="password"
+                  autoComplete={
+                    mode === "Masuk" ? "current-password" : "new-password"
+                  }
+                  disabled={!configured}
                   minLength={6}
                   required
                   value={password}
@@ -142,7 +176,7 @@ export default function Account({
                 />
               </label>
             )}
-            <button className="primary" disabled={busy}>
+            <button className="primary" disabled={busy || !configured}>
               {mode}
             </button>
             {["Masuk", "Daftar", "Reset sandi"]
@@ -152,7 +186,7 @@ export default function Account({
                   {x}
                 </button>
               ))}
-            {import.meta.env.VITE_GOOGLE_OAUTH === "true" && (
+            {configured && import.meta.env.VITE_GOOGLE_OAUTH === "true" && (
               <button
                 type="button"
                 onClick={() =>
@@ -249,7 +283,8 @@ export default function Account({
         </>
       ) : (
         <>
-          <b>{email}</b>
+          {displayName && <b>{displayName}</b>}
+          <p>{email}</p>
           <p>Paket {a.plan.name}</p>
           {["plus", "pro"].map((plan) => (
             <button

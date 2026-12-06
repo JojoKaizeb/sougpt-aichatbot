@@ -625,3 +625,15 @@ select {
     scroll-behavior: auto !important;
   }
 }
+
+.welcome-auth {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 20px;
+}
+.welcome-auth button {
+  min-width: 88px;
+  padding-inline: 16px;
+  border: 1px solid var(--line);
+}
