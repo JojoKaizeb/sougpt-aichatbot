@@ -1,6 +1,20 @@
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { env } from "./env.ts";
 export type Turn = { role: "system" | "user" | "assistant"; content: string };
+
+function visibleText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((block) =>
+      (block?.type === "text" || block?.type === "output_text") &&
+      typeof block.text === "string"
+        ? block.text
+        : "",
+    )
+    .join("");
+}
+
 export async function* complete(
   model: string,
   messages: Turn[],
@@ -40,21 +54,41 @@ export async function* complete(
     .pipeThrough(new TextDecoderStream())
     .pipeThrough(new EventSourceParserStream())
     .getReader();
+  let emitted = "";
+  let finishReason: string | undefined;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) throw new Error("Provider stream interrupted");
-      if (value.data === "[DONE]") return;
+      if (value.data === "[DONE]") {
+        if (!emitted.trim())
+          throw new Error(
+            finishReason === "length"
+              ? "Provider reached its token limit before returning an answer"
+              : "Provider returned an empty answer",
+          );
+        return;
+      }
       const part = JSON.parse(value.data);
-      if (part.error || !Array.isArray(part.choices))
+      const hasUsage =
+        Number.isSafeInteger(part?.usage?.prompt_tokens) &&
+        Number.isSafeInteger(part?.usage?.completion_tokens);
+      if (!part || part.error || (!Array.isArray(part.choices) && !hasUsage))
         throw new Error("Invalid provider response");
-      const delta = part.choices[0]?.delta?.content;
-      if (typeof delta === "string")
-        yield { type: "text", text: delta } as const;
-      if (
-        Number.isSafeInteger(part.usage?.prompt_tokens) &&
-        Number.isSafeInteger(part.usage?.completion_tokens)
-      )
+      const choice = part.choices?.[0];
+      finishReason = choice?.finish_reason ?? finishReason;
+      let text = visibleText(choice?.delta?.content);
+      if (!text && choice?.message) {
+        const snapshot = visibleText(choice.message.content);
+        // A full message may repeat tokens already delivered in deltas.
+        if (snapshot.startsWith(emitted)) text = snapshot.slice(emitted.length);
+        else if (!emitted.trim()) text = snapshot;
+      }
+      if (text) {
+        emitted += text;
+        yield { type: "text", text } as const;
+      }
+      if (hasUsage)
         yield {
           type: "usage",
           input: Number(part.usage.prompt_tokens),

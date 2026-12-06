@@ -184,6 +184,8 @@ generation.post("/:cid/generate", async (c) => {
                 "Provider credentials are invalid",
                 "Provider balance is insufficient",
                 "Provider rate limit reached",
+                "Provider reached its token limit before returning an answer",
+                "Provider returned an empty answer",
                 "Artifact revision conflict",
               ].includes(e.message)
             ? e.message
