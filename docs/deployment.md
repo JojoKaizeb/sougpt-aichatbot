@@ -6,10 +6,11 @@ SouGPT memakai satu situs Netlify untuk workspace dengan preview Artifact lokal 
 
 Buka proyek yang menyimpan data SouGPT. Di **Authentication**, aktifkan email/password dan konfirmasi email. Atur **Site URL** ke origin workspace, misalnya `https://chatbot-sougpt.netlify.app`. Tambahkan URL workspace dan `http://localhost:5173` ke daftar **Redirect URLs** jika mengaktifkan pengembangan lokal. Aktifkan dan konfigurasi Google di Supabase hanya jika diperlukan.
 
-Di **SQL Editor**, jalankan dua berkas ini secara berurutan sebagai pemilik proyek.
+Di **SQL Editor**, jalankan migrasi yang belum diterapkan secara berurutan sebagai pemilik proyek.
 
 1. [20261206000100_workspace.sql](../supabase/migrations/20261206000100_workspace.sql)
 2. [20261206000200_read_history.sql](../supabase/migrations/20261206000200_read_history.sql)
+3. [20261206000300_workspace_2.sql](../supabase/migrations/20261206000300_workspace_2.sql)
 
 Migrasi membuat objek yang belum ada, mempertahankan data, paket, dan konfigurasi model yang sudah tersimpan, serta menambahkan kebijakan akses riwayat dan Storage. Biarkan skema `sougpt` di luar daftar **Exposed schemas**. Frontend mengakses fungsi riwayat di skema `public`. Jika memakai CLI untuk mencatat histori migrasi, jalankan `npx supabase db push --linked` setelah `link` sebagai pengganti SQL Editor.
 
@@ -23,17 +24,18 @@ Setelah workspace baru terbit dan preview terverifikasi, situs Artifact lama dap
 
 Masukkan variabel berikut di **Supabase Dashboard → Edge Functions → Secrets**. Semua origin HTTPS ditulis tanpa path dan tanpa slash akhir.
 
-| Nama | Sumber nilai | Sensitif | Kebutuhan |
-| --- | --- | --- | --- |
-| `APP_ORIGIN` | Origin workspace dari Netlify | Tidak | Wajib untuk produksi |
-| `BANGUNWEB_API_KEY` | Dashboard BangunWeb | Ya | Wajib untuk chat AI |
-| `BANGUNWEB_MODEL` | ID model Vivace yang valid di BangunWeb | Tidak | Wajib jika ID Vivace belum tersimpan di panel admin |
-| `BANGUNWEB_BASE_URL` | Dokumentasi BangunWeb. Default `https://router.bangunweb.com/v1` | Tidak | Opsional |
-| `BANGUNWEB_THINKING_MODEL` | ID model yang sudah diverifikasi mendukung parameter Thinking | Tidak | Opsional |
-| `PAYMENT_PROVIDER` | Isi `stripe` untuk mengaktifkan Stripe | Tidak | Opsional |
-| `PAYMENT_SECRET_KEY` | Stripe **Developers → API keys** | Ya | Hanya jika memakai Stripe |
-| `PAYMENT_WEBHOOK_SECRET` | Signing secret dari endpoint webhook Stripe | Ya | Hanya jika memakai Stripe |
-| `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | ID harga dari Stripe Product Catalog | Tidak | Hanya untuk paket Stripe terkait |
+| Nama                                    | Sumber nilai                                                     | Sensitif | Kebutuhan                                                                     |
+| --------------------------------------- | ---------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `APP_ORIGIN`                            | Origin workspace dari Netlify                                    | Tidak    | Wajib untuk produksi                                                          |
+| `BANGUNWEB_API_KEY`                     | Dashboard BangunWeb                                              | Ya       | Dipakai jika konfigurasi BangunWeb lama belum diganti dengan kredensial Vault |
+| `BANGUNWEB_MODEL`                       | ID model Vivace yang valid di BangunWeb                          | Tidak    | Wajib jika ID Vivace belum tersimpan di panel admin                           |
+| `BANGUNWEB_BASE_URL`                    | Dokumentasi BangunWeb. Default `https://router.bangunweb.com/v1` | Tidak    | Opsional                                                                      |
+| `PROVIDER_ALLOWED_HOSTS`                | Host HTTPS publik tepercaya, dipisahkan dengan koma              | Tidak    | Hanya untuk provider kompatibel dengan host di luar preset                    |
+| `BANGUNWEB_THINKING_MODEL`              | ID model yang sudah diverifikasi mendukung parameter Thinking    | Tidak    | Opsional                                                                      |
+| `PAYMENT_PROVIDER`                      | Isi `stripe` untuk mengaktifkan Stripe                           | Tidak    | Opsional                                                                      |
+| `PAYMENT_SECRET_KEY`                    | Stripe **Developers → API keys**                                 | Ya       | Hanya jika memakai Stripe                                                     |
+| `PAYMENT_WEBHOOK_SECRET`                | Signing secret dari endpoint webhook Stripe                      | Ya       | Hanya jika memakai Stripe                                                     |
+| `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | ID harga dari Stripe Product Catalog                             | Tidak    | Hanya untuk paket Stripe terkait                                              |
 
 Supabase menyuntikkan `SUPABASE_URL` (URL proyek), `SUPABASE_SERVICE_ROLE_KEY` (rahasia server) dan `SUPABASE_DB_URL` (koneksi Postgres server). Ketiganya dipakai oleh Edge Function. Jangan membuat `DATABASE_URL` tambahan atau menyalin kredensial ini ke Netlify. Kunci publishable/anon di bagian berikut adalah kunci publik yang berbeda.
 
@@ -43,7 +45,16 @@ Paket fungsi berbagi beberapa berkas di repo. Gunakan CLI untuk deploy bundel, d
 npx supabase login
 read "SUPABASE_PROJECT_REF?Masukkan Project Ref Supabase: "
 npx supabase link --project-ref "$SUPABASE_PROJECT_REF"
+npx supabase db push --linked
 npx supabase functions deploy sougpt --project-ref "$SUPABASE_PROJECT_REF" --use-api
+```
+
+Terapkan migrasi dan deploy Edge Function sebelum menggabungkan branch frontend ke `main`. Deploy frontend manual, jika Netlify tidak terhubung ke Git, menggunakan Node.js 24 dan variabel publik di bawah.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build:web
+npx netlify-cli deploy --prod --dir=apps/web/dist --site "$SOUGPT_NETLIFY_SITE_ID"
 ```
 
 Jika bundel melewati batas deployment server-side, gunakan Docker yang sedang berjalan dan perintah `npx supabase functions deploy sougpt --project-ref "$SUPABASE_PROJECT_REF"` untuk bundling lokal. `verify_jwt = false` di konfigurasi fungsi memberi ruang bagi endpoint status, webhook, dan pemanggilan Cron. Setiap rute `/api/*` tetap memverifikasi sesi dengan Supabase Auth dan memeriksa kepemilikan atau peran di server. Webhook dan Cron punya autentikasi masing-masing.
@@ -52,14 +63,24 @@ Jika bundel melewati batas deployment server-side, gunakan Docker yang sedang be
 
 Di Netlify, hubungkan repositori ke situs workspace dan pilih branch `main`. Gunakan root repositori sebagai base directory. `netlify.toml` menetapkan build `pnpm build:web`, publish directory `apps/web/dist`, dan fallback SPA. Setelah mengisi variabel, jalankan deploy baru.
 
-| Situs dan nama di Netlify **Environment variables** | Scope jika tersedia | Sumber nilai | Sensitif | Kebutuhan |
-| --- | --- | --- | --- | --- |
-| Workspace `VITE_SUPABASE_URL` | Builds | Project URL dari Supabase Dashboard | Tidak | Wajib |
-| Workspace `VITE_SUPABASE_ANON_KEY` | Builds | Publishable key atau legacy anon key dari Supabase **API Keys** | Tidak | Wajib |
-| Workspace `VITE_GOOGLE_OAUTH` | Builds | Isi `true` setelah mengatur Google OAuth di Supabase | Tidak | Opsional |
-| Workspace `NODE_VERSION` | Builds | `24`, sudah ditetapkan di `netlify.toml` | Tidak | Wajib untuk build |
+| Situs dan nama di Netlify **Environment variables** | Scope jika tersedia | Sumber nilai                                                    | Sensitif | Kebutuhan         |
+| --------------------------------------------------- | ------------------- | --------------------------------------------------------------- | -------- | ----------------- |
+| Workspace `VITE_SUPABASE_URL`                       | Builds              | Project URL dari Supabase Dashboard                             | Tidak    | Wajib             |
+| Workspace `VITE_SUPABASE_ANON_KEY`                  | Builds              | Publishable key atau legacy anon key dari Supabase **API Keys** | Tidak    | Wajib             |
+| Workspace `VITE_GOOGLE_OAUTH`                       | Builds              | Isi `true` setelah mengatur Google OAuth di Supabase            | Tidak    | Opsional          |
+| Workspace `NODE_VERSION`                            | Builds              | `24`, sudah ditetapkan di `netlify.toml`                        | Tidak    | Wajib untuk build |
 
-## 5. Berikan akses admin pertama
+### Google Sign-In
+
+1. Di Google Cloud Console, konfigurasi layar persetujuan dan buat OAuth Client ID bertipe **Web application**. Tambahkan `https://chatbot-sougpt.netlify.app` ke **Authorized JavaScript origins**.
+2. Di **Authorized redirect URIs**, masukkan `https://fvnghurmjoqipzieszer.supabase.co/auth/v1/callback`, atau salin URL callback persis dari halaman provider Google pada proyek Supabase jika memakai proyek lain.
+3. Di Supabase **Authentication → Sign In / Providers → Google**, aktifkan Google dan simpan Client ID serta Client Secret. Untuk aplikasi Google dalam mode Testing, tambahkan email akun uji pada daftar test users.
+4. Di Supabase **Authentication → URL Configuration**, gunakan `https://chatbot-sougpt.netlify.app` sebagai **Site URL**. Tambahkan `https://chatbot-sougpt.netlify.app/auth/callback` dan, bila digunakan, `http://localhost:5173/auth/callback` ke **Redirect URLs**. Pertahankan redirect email/password yang sudah dipakai. Untuk domain lain, pakai origin yang sama dengan `APP_ORIGIN`.
+5. Set `VITE_GOOGLE_OAUTH=true` di Netlify dan deploy ulang frontend. Uji akun Google baru serta email yang sudah terdaftar. Supabase menangani penautan identitas terverifikasi.
+
+[Google provider untuk Supabase](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) · [Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls)
+
+## 5. Berikan akses Owner pertama
 
 Daftarkan pengguna lewat SouGPT lalu verifikasi email. Di **Supabase Dashboard → Authentication → Users**, salin UUID akun. Di **SQL Editor**, ganti nilai contoh dengan UUID tersebut dan jalankan.
 
@@ -70,16 +91,19 @@ with target as (
     and email_confirmed_at is not null
 ), changed as (
   insert into sougpt.profiles(id, role)
-  select id, 'admin' from target
-  on conflict (id) do update set role = 'admin'
-  where sougpt.profiles.role <> 'admin'
+  select id, 'owner' from target
+  where not exists (select 1 from sougpt.profiles where role = 'owner')
+  on conflict (id) do update set role = 'owner'
+  where sougpt.profiles.role <> 'owner'
   returning id
 )
 insert into sougpt.audit_logs(action, target)
-select 'admin.grant', id::text from changed;
+select 'owner.bootstrap', id::text from changed;
 ```
 
-Masuk menggunakan email pengguna tersebut. Buka **Pengaturan → Buka admin**. Di **models**, periksa Vivace. Moderato dimulai dalam status nonaktif pada database baru. Di **plans**, isi kuota permintaan paket Free dan aktifkan Artifact atau lampiran sesuai kebutuhan. Kuota permintaan awal perlu diisi sebelum pengguna dapat melakukan generasi.
+Masuk menggunakan email pengguna tersebut. Buka **Administrasi**. Owner dapat mengubah peran Admin dari halaman Pengguna. Di **Model**, periksa Vivace, simpan pengaturan dan API key, lalu jalankan **Uji koneksi tersimpan**. Moderato dimulai dalam status **Unavailable** pada database baru. Di **Paket**, isi kuota Free atau aktifkan permintaan tak terbatas, lalu atur akses Artifact dan lampiran.
+
+Kunci baru disimpan di Supabase Vault. Pastikan skema `vault` juga berada di luar **Exposed schemas**. Base URL baru harus menggunakan HTTPS, tanpa kredensial atau parameter URL, pada host publik yang disetujui. Preset BangunWeb, Groq, OpenRouter, dan host API OpenAI sudah disetujui. Jika perlu host lain, konfigurasikan `PROVIDER_ALLOWED_HOSTS` hanya dengan domain eksternal yang Anda percayai. Periksa batas output resmi model dan isi **Token keluaran maksimum** bila provider memiliki default yang terlalu rendah.
 
 ## 6. Jalankan retensi dan webhook
 

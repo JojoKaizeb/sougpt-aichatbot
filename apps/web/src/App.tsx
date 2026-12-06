@@ -1,7 +1,15 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   useInfiniteQuery,
+  type InfiniteData,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -14,6 +22,9 @@ import {
   ChartNoAxesColumn,
   ChevronDown,
   ArrowUp,
+  ArrowDown,
+  Ellipsis,
+  Shield,
   Paperclip,
   Square,
   Code2,
@@ -32,6 +43,16 @@ import {
   X,
   SlidersHorizontal,
 } from "lucide-react";
+import { createStore } from "zustand";
+import { EventSourceParserStream } from "eventsource-parser/stream";
+import { Confirm, Feedback, Skeleton } from "./Controls";
+import { Popover } from "./Popover";
+import {
+  Answer,
+  LiveAnswer,
+  Reasoning,
+  type ResponseState,
+} from "./ChatResponse";
 import { branch, type Message } from "../../../packages/contracts";
 import { download } from "../../../packages/utils/download";
 import { Dialog } from "../../../packages/ui/Dialog";
@@ -40,14 +61,14 @@ import {
   base,
   store,
   type Chat,
+  type AccountData,
   type Status,
   type Summary,
   type Version,
   publicAuth,
   listConversations,
 } from "./data";
-const Markdown = lazy(() => import("./Markdown")),
-  Account = lazy(() => import("./Account")),
+const Account = lazy(() => import("./Account")),
   Artifact = lazy(() => import("./Artifact")),
   Admin = lazy(() => import("./Admin"));
 const choices = [
@@ -56,16 +77,16 @@ const choices = [
     label: "Vivace",
     thinking: false,
     available: false,
-    provider: "BangunWeb AI Router",
-    modelId: "",
+    description: "",
+    selectable: false,
   },
   {
     id: "moderato",
     label: "Moderato",
     thinking: false,
     available: false,
-    provider: null,
-    modelId: "",
+    description: "",
+    selectable: false,
   },
 ];
 const prompts = [
@@ -77,6 +98,23 @@ const prompts = [
   ],
   [Lightbulb, "Mencari ide", "Bantu saya menjelajahi ide untuk proyek baru."],
 ] as const;
+const blankResponse: ResponseState = {
+  text: "",
+  reasoning: "",
+  started: 0,
+  duration: null,
+};
+type Optimistic = {
+  target: string;
+  parent: string | null;
+  text: string;
+  regenerate: boolean;
+};
+type ChatAction = {
+  kind: "rename" | "delete" | "instructions";
+  id: string;
+  value: string;
+};
 type Pending = { id: string; name: string; analyzable: boolean; url?: string };
 export default function App() {
   const nav = useNavigate(),
@@ -84,6 +122,7 @@ export default function App() {
     cid = location.pathname.match(/^\/c\/([\w-]+)$/)?.[1] || "",
     cache = useQueryClient(),
     token = store((s) => s.token),
+    authReady = store((s) => s.authReady),
     email = store((s) => s.email),
     displayName = store((s) => s.displayName);
   const [drawer, setDrawer] = useState(() => innerWidth >= 840),
@@ -91,12 +130,16 @@ export default function App() {
     [authMode, setAuthMode] = useState<"Masuk" | "Daftar">("Masuk"),
     [search, setSearch] = useState(""),
     [model, setModel] = useState("vivace"),
-    [menu, setMenu] = useState(false),
     [drafts, setDrafts] = useState<Record<string, string>>({}),
     [sel, setSel] = useState<Record<string, string>>({}),
     [error, setError] = useState(""),
     [pending, setPending] = useState(false),
-    [live, setLive] = useState(""),
+    [optimistic, setOptimistic] = useState<Optimistic | null>(null),
+    [showBottom, setShowBottom] = useState(false),
+    [action, setAction] = useState<ChatAction | null>(null),
+    [actionPending, setActionPending] = useState(false),
+    [actionError, setActionError] = useState(""),
+    [stream] = useState(() => createStore<ResponseState>(() => blankResponse)),
     [art, setArt] = useState<Version | null>(null),
     [files, setFiles] = useState<Record<string, Pending[]>>({}),
     [upload, setUpload] = useState<number | null>(null),
@@ -116,6 +159,11 @@ export default function App() {
     queryKey: ["status"],
     queryFn: () => api<Status>("/status"),
     enabled: publicAuth,
+  });
+  const account = useQuery({
+    queryKey: ["account", email],
+    queryFn: () => api<AccountData>("/api/account"),
+    enabled: !!token,
   });
   const [submittedSearch, setSubmittedSearch] = useState("");
   useEffect(() => {
@@ -140,10 +188,12 @@ export default function App() {
       sel[cid] && records.some((m) => m.id === sel[cid])
         ? sel[cid]
         : records.at(-1)?.id || null,
-    path = branch(records, leaf);
+    path = branch(records, leaf),
+    active = optimistic?.target === cid ? optimistic : null,
+    displayedPath = active ? branch(records, active.parent) : path;
   const draft = drafts[cid] || "",
     attached = files[cid] || [],
-    models = status.data?.models || choices;
+    models = account.data?.models || status.data?.models || choices;
   const [limit, setLimit] = useState(60),
     [thinking, setThinking] = useState(false);
   function setDraft(s: string) {
@@ -156,6 +206,8 @@ export default function App() {
     setEditParent(null);
     setError("");
     setLimit(60);
+    follow.current = true;
+    setShowBottom(false);
     if (innerWidth < 840) setDrawer(false);
   }
   function report(e: unknown) {
@@ -184,6 +236,12 @@ export default function App() {
     return () => media.removeEventListener("change", update);
   }, [theme]);
   useEffect(() => {
+    if (location.pathname !== "/auth/callback" || !authReady) return;
+    if (!token || new URLSearchParams(location.search).has("error"))
+      setError("Masuk dengan Google dibatalkan atau gagal. Silakan coba lagi.");
+    nav("/", { replace: true });
+  }, [location.pathname, location.search, authReady, token, nav]);
+  useEffect(() => {
     if (location.hash === "#reset-password") setModal("Akun");
   }, [location.hash]);
   useEffect(() => {
@@ -195,42 +253,85 @@ export default function App() {
   }, [draft]);
   useEffect(() => {
     if (follow.current) bottom.current?.scrollIntoView({ block: "end" });
-  }, [live, leaf]);
-  async function ensure(title: string) {
+  }, [leaf, active]);
+  const chatKey = (target: string) => ["chat", email, target];
+  async function ensure() {
     if (cid) return cid;
-    const r = await api<Summary>("/api/conversations", "POST", {
-      title: title.trim().slice(0, 74) || "Percakapan baru",
+    const chat = await api<Summary>("/api/conversations", "POST", {});
+    cache.setQueryData<Chat>(chatKey(chat.id), {
+      title: chat.title,
+      instructions: "",
+      messages: [],
+      versions: [],
     });
-    nav("/c/" + r.id);
-    setDrafts((d) => ({ ...d, [r.id]: d[""] || "", "": "" }));
-    await cache.invalidateQueries({ queryKey: ["history"] });
-    return r.id;
+    setOptimistic((current) =>
+      current ? { ...current, target: chat.id } : current,
+    );
+    nav("/c/" + chat.id);
+    setDrafts((d) => ({ ...d, [chat.id]: d[""] || "", "": "" }));
+    void cache.invalidateQueries({ queryKey: ["history"] });
+    return chat.id;
   }
+
+  async function reconcileCancelled(target: string, id: string, attempt = 0) {
+    if (store.getState().email !== email) return;
+    try {
+      const remote = await api<Chat>("/api/conversations/" + target);
+      const saved = remote.messages.find((message) => message.id === id);
+      if (saved && saved.state !== "streaming") {
+        if (store.getState().email === email)
+          cache.setQueryData(chatKey(target), remote);
+        return;
+      }
+    } catch {
+      // Retain the locally streamed partial answer while retrying the checkpoint.
+    }
+    if (attempt < 5)
+      setTimeout(() => void reconcileCancelled(target, id, attempt + 1), 1000);
+  }
+
   async function generate(regen?: Message) {
     if (busy.current || upload !== null || (!regen && !draft.trim())) return;
     if (!token) {
       setModal("Akun");
       return;
     }
-    if (!online || !models.find((m) => m.id === model)?.available) {
-      setError(
-        "Model belum tersedia. Periksa koneksi dan konfigurasi penyedia.",
-      );
+    const chosenModel = models.find((item) => item.id === model);
+    if (!online || !chosenModel?.selectable) {
+      setError("Model belum tersedia untuk akun Anda.");
       return;
     }
-    busy.current = true;
-    setPending(true);
-    setLive("");
-    setError("");
-    let target = cid,
-      frame = 0,
-      output = "",
-      aid = "";
+
+    const parent = regen ? regen.parent : editParent ? editParent.id : leaf;
+    const userText = draft.trim();
     const controller = new AbortController();
     abort.current = controller;
+    busy.current = true;
+    follow.current = true;
+    setShowBottom(false);
+    setPending(true);
+    setOptimistic({ target: cid, parent, text: userText, regenerate: !!regen });
+    if (!regen) setDraft("");
+    setError("");
+    stream.setState(blankResponse, true);
+    area.current?.focus({ preventScroll: true });
+
+    let target = cid,
+      frame = 0,
+      aid = "",
+      userId = "",
+      terminal = "";
+    const response = { ...blankResponse };
+    const publish = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        stream.setState({ ...response });
+        if (follow.current) bottom.current?.scrollIntoView({ block: "end" });
+        frame = 0;
+      });
+    };
     try {
-      target = await ensure(draft);
-      const parent = regen ? regen.parent : editParent ? editParent.id : leaf;
+      target = await ensure();
       const r = await fetch(
         base + "/api/conversations/" + target + "/generate",
         {
@@ -244,10 +345,9 @@ export default function App() {
             requestId: crypto.randomUUID(),
             model,
             parent,
-            thinking:
-              thinking && models.some((m) => m.id === model && m.thinking),
-            text: regen ? "" : draft,
-            attachments: regen ? [] : attached.map((f) => f.id),
+            thinking: thinking && chosenModel.thinking,
+            text: regen ? "" : userText,
+            attachments: regen ? [] : attached.map((file) => file.id),
             regenerate: !!regen,
           }),
         },
@@ -260,55 +360,115 @@ export default function App() {
         const body = await r.json().catch(() => null);
         throw Error(body?.error || "Layanan AI tidak dapat memulai streaming.");
       }
-      setDrafts((d) => ({ ...d, [target]: "" }));
-      setFiles((f) => ({ ...f, [target]: [] }));
-      attached.forEach((f) => {
-        if (f.url) {
-          URL.revokeObjectURL(f.url);
-          urls.current.delete(f.url);
-        }
-      });
-      setEditParent(null);
-      const { EventSourceParserStream } =
-        await import("eventsource-parser/stream");
       const reader = r.body
         .pipeThrough(new TextDecoderStream())
         .pipeThrough(new EventSourceParserStream())
         .getReader();
-      let doneEvent = false;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const data = JSON.parse(value.data);
-        if (value.event === "start") {
-          aid = data.id;
-          await cache.invalidateQueries({ queryKey: ["chat", email, target] });
-          setSel((s) => ({ ...s, [target]: aid }));
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const data = JSON.parse(value.data);
+          switch (value.event) {
+            case "start":
+              aid = data.id;
+              userId = data.user;
+              if (!regen) {
+                setFiles((old) => ({ ...old, [target]: [] }));
+                attached.forEach((file) => {
+                  if (file.url) {
+                    URL.revokeObjectURL(file.url);
+                    urls.current.delete(file.url);
+                  }
+                });
+                setEditParent(null);
+              }
+              break;
+            case "delta":
+              response.text += data;
+              publish();
+              break;
+            case "reasoning":
+              response.started ||= Date.now() - data.elapsed;
+              response.reasoning += data.text;
+              publish();
+              break;
+            case "reasoning-done":
+              response.duration = data.duration;
+              publish();
+              break;
+            case "done":
+            case "cancelled":
+            case "failed":
+            case "truncated":
+              terminal = value.event;
+              if (data.message) setError(data.message);
+              break;
+          }
+          if (terminal) break;
         }
-        if (value.event === "delta") {
-          output += data;
-          if (!frame)
-            frame = requestAnimationFrame(() => {
-              setLive(output);
-              frame = 0;
-            });
-        }
-        if (value.event === "failed") throw Error(data.message);
-        if (value.event === "done" || value.event === "cancelled")
-          doneEvent = true;
+        if (!terminal) throw Error("Koneksi streaming terputus.");
+      } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
       }
-      if (!doneEvent) throw Error("Koneksi streaming terputus.");
     } catch (e) {
       if (!controller.signal.aborted) report(e);
     } finally {
       cancelAnimationFrame(frame);
-      await cache.invalidateQueries({ queryKey: ["chat", email, target] });
-      await cache.invalidateQueries({ queryKey: ["history"] });
-      if (aid) setSel((s) => ({ ...s, [target]: aid }));
-      setLive("");
+      if (!aid && !regen && store.getState().email === email) {
+        setDrafts((old) => (old[target] ? old : { ...old, [target]: draft }));
+      }
+      if (aid) {
+        const state =
+          terminal === "done"
+            ? "complete"
+            : terminal || (controller.signal.aborted ? "cancelled" : "failed");
+        cache.setQueryData<Chat>(chatKey(target), (previous) => {
+          if (!previous) return previous;
+          const messages = previous.messages.filter(
+            (message) => message.id !== aid && (regen || message.id !== userId),
+          );
+          if (!regen && userId)
+            messages.push({
+              id: userId,
+              parent,
+              role: "user",
+              content: userText,
+              state: "complete",
+            });
+          messages.push({
+            id: aid,
+            parent: userId || parent,
+            role: "assistant",
+            content: response.text,
+            state,
+            reasoning_summary: response.reasoning,
+            reasoning_ms:
+              response.duration ??
+              (response.started ? Date.now() - response.started : null),
+          });
+          return { ...previous, messages };
+        });
+        setSel((old) => ({ ...old, [target]: aid }));
+      }
+      setOptimistic(null);
       busy.current = false;
       setPending(false);
       abort.current = null;
+      if (aid && !terminal) void reconcileCancelled(target, aid);
+      else if (target)
+        void cache.invalidateQueries({ queryKey: chatKey(target) });
+      void cache.invalidateQueries({ queryKey: ["history"] });
+      void cache.invalidateQueries({ queryKey: ["account", email] });
+      if (aid && !regen) {
+        // Title generation runs independently and can finish after the answer.
+        setTimeout(() => {
+          if (store.getState().email !== email || busy.current) return;
+          void cache.invalidateQueries({ queryKey: ["history"] });
+          void cache.invalidateQueries({ queryKey: chatKey(target) });
+        }, 8500);
+      }
     }
   }
   async function addFile(file?: File) {
@@ -320,7 +480,7 @@ export default function App() {
     busy.current = true;
     setUpload(0);
     try {
-      const target = await ensure(file.name);
+      const target = await ensure();
       const body = new FormData();
       body.append("file", file);
       const f = await new Promise<Pending>((resolve, reject) => {
@@ -386,36 +546,104 @@ export default function App() {
     );
     setModal("");
   }
-  async function changeChat(action: string) {
+  function openAction(kind: ChatAction["kind"], id: string, value = "") {
+    setActionError("");
+    setAction({ kind, id, value });
+  }
+  async function changeChat(e?: FormEvent) {
+    e?.preventDefault();
+    if (!action || actionPending) return;
+    setActionPending(true);
+    setActionError("");
     try {
-      if (action === "Hapus") {
-        if (!confirm("Hapus percakapan beserta semua cabangnya?")) return;
-        await api("/api/conversations/" + cid, "DELETE");
-        open("");
+      const deleting = action.kind === "delete";
+      const updated = action.value.trim();
+      if (action.kind === "rename" && !updated) return;
+      await api(
+        "/api/conversations/" + action.id,
+        deleting ? "DELETE" : "PATCH",
+        action.kind === "rename"
+          ? { title: updated }
+          : action.kind === "instructions"
+            ? { instructions: action.value }
+            : undefined,
+      );
+      if (deleting) {
+        cache.removeQueries({ queryKey: chatKey(action.id) });
+        if (cid === action.id) open("");
       } else {
-        const v = prompt(
-          action,
-          action === "Ubah judul" ? chat.data?.title : chat.data?.instructions,
+        cache.setQueryData<Chat>(
+          chatKey(action.id),
+          (previous) =>
+            previous && {
+              ...previous,
+              ...(action.kind === "rename"
+                ? { title: updated }
+                : { instructions: action.value }),
+            },
         );
-        if (v === null) return;
-        await api(
-          "/api/conversations/" + cid,
-          "PATCH",
-          action === "Ubah judul" ? { title: v } : { instructions: v },
-        );
-        await chat.refetch();
       }
-      await history.refetch();
+      cache.setQueriesData<InfiniteData<Summary[]>>(
+        { queryKey: ["history", email] },
+        (previous) =>
+          previous && {
+            ...previous,
+            pages: previous.pages.map((page) =>
+              deleting
+                ? page.filter((item) => item.id !== action.id)
+                : page.map((item) =>
+                    item.id === action.id && action.kind === "rename"
+                      ? { ...item, title: updated }
+                      : item,
+                  ),
+            ),
+          },
+      );
+      setAction(null);
       setModal("");
+      void cache.invalidateQueries({ queryKey: ["history"] });
     } catch (e) {
-      report(e);
+      setActionError(
+        e instanceof Error ? e.message : "Perubahan gagal disimpan.",
+      );
+    } finally {
+      setActionPending(false);
     }
+  }
+  function openSection(value: string) {
+    if (value === "Admin" && account.data?.admin) {
+      setModal("");
+      nav("/admin");
+    } else setModal(value);
   }
   function openAuth(mode: "Masuk" | "Daftar") {
     setAuthMode(mode);
     setModal("Akun");
   }
   const hits = history.data?.pages.flat() || [];
+  if (location.pathname === "/admin")
+    return (
+      <main className="admin-route">
+        <header>
+          <div className="brand">
+            <img src="/icon.svg" alt="" />
+            <strong>Administrasi SouGPT</strong>
+          </div>
+          <button onClick={() => nav("/")}>Kembali ke SouGPT</button>
+        </header>
+        {!authReady || (token && account.isPending) ? (
+          <Skeleton label="Memeriksa akses" />
+        ) : account.data?.admin ? (
+          <Suspense fallback={<Skeleton label="Memuat dashboard" />}>
+            <Admin role={account.data.role} />
+          </Suspense>
+        ) : (
+          <Feedback error>
+            {account.error?.message || "Akses administrator diperlukan."}
+          </Feedback>
+        )}
+      </main>
+    );
   return (
     <div className="workspace">
       {drawer && (
@@ -461,12 +689,50 @@ export default function App() {
                     new Date(hits[i - 1].updated_at).toLocaleDateString(
                       "id-ID",
                     )) && <small>{d}</small>}
-                <button
-                  className={cid === h.id ? "active" : ""}
-                  onClick={() => open(h.id)}
+                <div
+                  className={"history-row " + (cid === h.id ? "active" : "")}
                 >
-                  {h.title}
-                </button>
+                  <button
+                    className="history-title"
+                    aria-current={cid === h.id ? "page" : undefined}
+                    onClick={() => open(h.id)}
+                    title={h.title}
+                  >
+                    {h.title}
+                  </button>
+                  <Popover
+                    label={"Opsi untuk " + h.title}
+                    trigger={<Ellipsis size={17} />}
+                  >
+                    {(close) => (
+                      <>
+                        <button
+                          role="menuitem"
+                          disabled={pending}
+                          onClick={() => {
+                            close();
+                            openAction("rename", h.id, h.title);
+                          }}
+                        >
+                          <Pencil size={16} />
+                          Ubah nama
+                        </button>
+                        <button
+                          role="menuitem"
+                          className="text-danger"
+                          disabled={pending}
+                          onClick={() => {
+                            close();
+                            openAction("delete", h.id);
+                          }}
+                        >
+                          <Trash2 size={16} />
+                          Hapus
+                        </button>
+                      </>
+                    )}
+                  </Popover>
+                </div>
               </div>
             );
           })}
@@ -484,6 +750,12 @@ export default function App() {
           <Settings />
           Pengaturan
         </button>
+        {account.data?.admin && (
+          <button onClick={() => openSection("Admin")}>
+            <Shield />
+            Administrasi
+          </button>
+        )}
         <button className="profile" onClick={() => setModal("Akun")}>
           <UserRound />
           {displayName || email || "Masuk ke akun"}
@@ -511,14 +783,17 @@ export default function App() {
           )}
         </header>
         <div
-          className={"conversation " + (!records.length ? "empty" : "")}
+          className={
+            "conversation " + (!records.length && !active ? "empty" : "")
+          }
           onScroll={(e) => {
             const el = e.currentTarget;
             follow.current =
               el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            setShowBottom(!follow.current);
           }}
         >
-          {!records.length && !chat.isFetching && (
+          {!records.length && !active && !chat.isFetching && (
             <div className="welcome">
               <div className="wave" aria-hidden>
                 {[12, 27, 45, 34, 57, 40, 29, 16].map((h, i) => (
@@ -551,41 +826,37 @@ export default function App() {
               </div>
             </div>
           )}
-          {chat.isFetching && !chat.data && (
-            <p className="skeleton">Memuat percakapan…</p>
+          {chat.isFetching && !chat.data && !active && (
+            <Skeleton label="Memuat percakapan" />
           )}
           {chat.error && <p role="alert">{chat.error.message}</p>}
-          {path.length > limit && (
+          {displayedPath.length > limit && (
             <button onClick={() => setLimit(limit + 60)}>
               Tampilkan pesan sebelumnya
             </button>
           )}
-          {path.slice(-limit).map((m, i, arr) => {
-            const siblings = records.filter((r) => r.parent === m.parent),
-              idx = siblings.findIndex((r) => r.id === m.id),
-              text =
-                pending &&
-                i === arr.length - 1 &&
-                m.role === "assistant" &&
-                live
-                  ? live
-                  : m.content;
+          {displayedPath.slice(-limit).map((m) => {
+            const siblings = records.filter((r) => r.parent === m.parent);
+            const idx = siblings.findIndex((r) => r.id === m.id);
+            const text = m.content;
             return (
-              <article key={m.id}>
-                <small>{m.role === "user" ? "ANDA" : "SOUGPT"}</small>
-                <div className={"message " + m.role}>
-                  {m.role === "user" ? (
-                    text
+              <article className={"chat-turn " + m.role} key={m.id}>
+                {m.role === "assistant" &&
+                  (m.reasoning_summary ? (
+                    <Reasoning
+                      reasoning={m.reasoning_summary}
+                      started={0}
+                      duration={m.reasoning_ms ?? 0}
+                    />
                   ) : (
-                    <Suspense fallback={text}>
-                      <Markdown
-                        text={text.replace(
-                          /\x60\x60\x60sougpt-artifact\s*\n[\s\S]*?\n\x60\x60\x60/g,
-                          "",
-                        )}
-                      />
-                    </Suspense>
-                  )}
+                    <img
+                      className="response-logo"
+                      src="/icon.svg"
+                      alt="SouGPT"
+                    />
+                  ))}
+                <div className={"message " + m.role}>
+                  {m.role === "user" ? text : <Answer text={text} />}
                 </div>
                 {chat.data?.versions
                   .filter((v) => v.message === m.id)
@@ -632,7 +903,20 @@ export default function App() {
                       <RotateCcw />
                     </button>
                   )}
-                  {m.state !== "complete" && <small>{m.state}</small>}
+                  {m.state !== "complete" && (
+                    <small>
+                      {
+                        (
+                          {
+                            cancelled: "Dihentikan",
+                            truncated: "Batas keluaran tercapai",
+                            failed: "Terputus",
+                            streaming: "Sedang menjawab",
+                          } as Record<string, string>
+                        )[m.state]
+                      }
+                    </small>
+                  )}
                   {siblings.length > 1 && (
                     <>
                       <button
@@ -654,9 +938,33 @@ export default function App() {
               </article>
             );
           })}
+          {active && (
+            <>
+              {!active.regenerate && (
+                <article className="chat-turn user optimistic-turn">
+                  <div className="message user">{active.text}</div>
+                </article>
+              )}
+              <LiveAnswer stream={stream} />
+            </>
+          )}
           <div ref={bottom} />
         </div>
         <div className="dock">
+          {showBottom && (
+            <button
+              className="scroll-bottom"
+              title="Ke pesan terbaru"
+              aria-label="Ke pesan terbaru"
+              onClick={() => {
+                follow.current = true;
+                bottom.current?.scrollIntoView({ block: "end" });
+                setShowBottom(false);
+              }}
+            >
+              <ArrowDown size={17} />
+            </button>
+          )}
           {(error || !online) && (
             <p role="alert" className="notice">
               {!online ? "Offline · Generasi AI tidak tersedia." : error}
@@ -741,46 +1049,57 @@ export default function App() {
                 </button>
               )}
               <div className="model">
-                <button aria-expanded={menu} onClick={() => setMenu(!menu)}>
-                  <i />
-                  {models.find((m) => m.id === model)?.label}
-                  <ChevronDown size={13} />
-                </button>
-                {menu && (
-                  <div className="modelMenu">
-                    <small>MODEL</small>
-                    {models.map((m) => (
+                <Popover
+                  label={
+                    "Pilih model · " +
+                    (models.find((item) => item.id === model)?.label ?? "")
+                  }
+                  placement="above"
+                  trigger={
+                    <>
+                      <i />
+                      {models.find((item) => item.id === model)?.label}
+                      <ChevronDown size={13} />
+                    </>
+                  }
+                >
+                  {(close) => (
+                    <>
+                      {models.map((item) => (
+                        <button
+                          key={item.id}
+                          role="menuitemradio"
+                          aria-checked={item.id === model}
+                          disabled={!item.selectable}
+                          onClick={() => {
+                            setModel(item.id);
+                            close();
+                          }}
+                        >
+                          <span>
+                            <strong>{item.label}</strong>
+                            <small>
+                              {item.available ? "Available" : "Unavailable"}
+                            </small>
+                            {item.description && (
+                              <small>{item.description}</small>
+                            )}
+                          </span>
+                          {item.id === model && <Check size={17} />}
+                        </button>
+                      ))}
                       <button
-                        key={m.id}
-                        disabled={!m.available}
+                        role="menuitem"
                         onClick={() => {
-                          setModel(m.id);
-                          setMenu(false);
+                          close();
+                          setModal("Informasi model");
                         }}
                       >
-                        <span>
-                          <b>{m.label}</b>
-                          <small>
-                            {m.available
-                              ? m.provider
-                              : m.id === "moderato"
-                                ? "Unavailable"
-                                : "Konfigurasi diperlukan"}
-                          </small>
-                        </span>
-                        {m.id === model && <Check />}
+                        Informasi model
                       </button>
-                    ))}
-                    <button
-                      onClick={() => {
-                        setMenu(false);
-                        setModal("Informasi model");
-                      }}
-                    >
-                      Informasi model
-                    </button>
-                  </div>
-                )}
+                    </>
+                  )}
+                </Popover>
               </div>
               <button
                 className="send"
@@ -799,9 +1118,7 @@ export default function App() {
             </div>
           </div>
           <small className="foot">
-            {pending
-              ? "SouGPT sedang menjawab…"
-              : "Periksa kembali informasi penting dari AI."}
+            Periksa kembali informasi penting dari AI.
           </small>
         </div>
       </main>
@@ -818,39 +1135,54 @@ export default function App() {
         </Suspense>
       )}
       {modal && (
-        <Dialog title={modal} close={() => setModal("")}>
+        <Dialog
+          title={modal}
+          close={() => setModal("")}
+          className={
+            modal === "Pengaturan" || (modal === "Akun" && token)
+              ? "settings-modal"
+              : modal === "Penggunaan" && token
+                ? "usage-modal"
+                : ""
+          }
+        >
           <Suspense fallback="Memuat…">
-            {modal === "Admin" ? (
-              <Admin />
-            ) : modal === "Informasi model" ? (
-              models.map((m) => (
-                <p key={m.id}>
-                  <strong>{m.label}</strong> ·{" "}
-                  {m.provider || "Belum dikonfigurasi"} ·{" "}
-                  {m.modelId || "Model belum diatur"} ·{" "}
-                  {m.thinking
-                    ? "Thinking tersedia"
-                    : "Kontrol Thinking belum dikonfigurasi"}
-                </p>
+            {modal === "Informasi model" ? (
+              models.map((item) => (
+                <section className="model-info" key={item.id}>
+                  <strong>{item.label}</strong>
+                  <small>{item.available ? "Available" : "Unavailable"}</small>
+                  {item.description && <p>{item.description}</p>}
+                </section>
               ))
             ) : modal === "Percakapan" ? (
-              <div className="stack">
-                {[
-                  ["Ubah judul", Pencil],
-                  ["Instruksi percakapan", Settings],
-                  ["Hapus", Trash2],
-                ].map(([label, Icon]) => {
-                  const I = Icon as typeof Pencil;
-                  return (
-                    <button
-                      key={String(label)}
-                      onClick={() => changeChat(String(label))}
-                    >
-                      <I />
-                      {String(label)}
-                    </button>
-                  );
-                })}
+              <div className="form-stack">
+                <div className="button-row">
+                  <button
+                    disabled={pending}
+                    onClick={() => openAction("rename", cid, chat.data?.title)}
+                  >
+                    <Pencil />
+                    Ubah nama
+                  </button>
+                  <button
+                    disabled={pending}
+                    onClick={() =>
+                      openAction("instructions", cid, chat.data?.instructions)
+                    }
+                  >
+                    <Settings />
+                    Instruksi percakapan
+                  </button>
+                  <button
+                    className="danger"
+                    disabled={pending}
+                    onClick={() => openAction("delete", cid)}
+                  >
+                    <Trash2 />
+                    Hapus
+                  </button>
+                </div>
                 <h3>Ekspor percakapan</h3>
                 {["md", "txt", "json", "all"].map((f) => (
                   <button key={f} onClick={() => exportChat(f)}>
@@ -868,12 +1200,79 @@ export default function App() {
                 section={modal}
                 theme={theme}
                 setTheme={setTheme}
-                open={setModal}
+                open={openSection}
                 configured={publicAuth && !!status.data?.accountConfigured}
                 checkout={!!status.data?.checkout}
               />
             )}
           </Suspense>
+        </Dialog>
+      )}
+      {action?.kind === "delete" && (
+        <Confirm
+          title="Hapus percakapan?"
+          close={() => setAction(null)}
+          label="Hapus"
+          busy={actionPending}
+          action={() => void changeChat()}
+        >
+          <p>Percakapan, cabang, dan Artifact di dalamnya akan dihapus.</p>
+          <Feedback error>{actionError}</Feedback>
+        </Confirm>
+      )}
+      {action && action.kind !== "delete" && (
+        <Dialog
+          title={
+            action.kind === "rename"
+              ? "Ubah nama percakapan"
+              : "Instruksi percakapan"
+          }
+          close={() => setAction(null)}
+          dismissible={!actionPending}
+        >
+          <form className="form-stack" onSubmit={(e) => void changeChat(e)}>
+            <label>
+              {action.kind === "rename" ? "Nama percakapan" : "Instruksi"}
+              {action.kind === "rename" ? (
+                <input
+                  value={action.value}
+                  maxLength={100}
+                  required
+                  onChange={(e) =>
+                    setAction({ ...action, value: e.target.value })
+                  }
+                />
+              ) : (
+                <textarea
+                  rows={6}
+                  value={action.value}
+                  maxLength={8000}
+                  onChange={(e) =>
+                    setAction({ ...action, value: e.target.value })
+                  }
+                />
+              )}
+            </label>
+            <Feedback error>{actionError}</Feedback>
+            <div className="button-row">
+              <button
+                type="button"
+                disabled={actionPending}
+                onClick={() => setAction(null)}
+              >
+                Batal
+              </button>
+              <button
+                className="primary"
+                disabled={
+                  actionPending ||
+                  (action.kind === "rename" && !action.value.trim())
+                }
+              >
+                Simpan
+              </button>
+            </div>
+          </form>
         </Dialog>
       )}
     </div>

@@ -15,6 +15,15 @@ export const artifact = z
     "Invalid files",
   );
 export type Source = z.infer<typeof artifact>;
+export function readArtifactSource(value: unknown): unknown {
+  // Earlier writes could encode an Artifact's JSON object as a JSON string.
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
 export const send = z.object({
   requestId: id,
   model: z.enum(["vivace", "moderato"]),
@@ -30,6 +39,8 @@ export type Message = {
   role: "user" | "assistant";
   content: string;
   state: string;
+  reasoning_summary?: string | null;
+  reasoning_ms?: number | null;
 };
 export function branch<T extends { id: string; parent: string | null }>(
   messages: T[],

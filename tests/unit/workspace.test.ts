@@ -6,13 +6,14 @@ import { join } from "node:path";
 import postgres from "postgres";
 import type { handle } from "../../supabase/functions/sougpt/handler";
 const alice: string = crypto.randomUUID(),
-  bob: string = crypto.randomUUID();
+  bob: string = crypto.randomUUID(),
+  owner: string = crypto.randomUUID();
 const fixture = vi.hoisted(() => ({ mode: "text", removed: 0 }));
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
     auth: {
       getUser: async (id: string) => ({
-        data: { user: [alice, bob].includes(id) ? { id } : null },
+        data: { user: [alice, bob, owner].includes(id) ? { id } : null },
         error: null,
       }),
     },
@@ -29,10 +30,21 @@ vi.mock("@supabase/supabase-js", () => ({
 }));
 vi.mock("../../supabase/functions/_shared/provider.ts", () => ({
   complete: async function* (
-    model: string,
-    context: unknown,
+    model: unknown,
+    context: { role: string; content: string }[],
     signal: AbortSignal,
   ) {
+    if (
+      context[0]?.content.includes("Output only a specific conversation title")
+    ) {
+      const meaningful = context.at(-1)?.content.includes("diagram");
+      yield {
+        type: "text",
+        text: meaningful ? "Diagram Architecture" : "NO_TOPIC",
+      };
+      yield { type: "finish", reason: "stop" };
+      return;
+    }
     yield { type: "text", text: "Sample response" };
     if (fixture.mode === "wait") {
       if (!signal.aborted)
@@ -58,6 +70,10 @@ vi.mock("../../supabase/functions/_shared/provider.ts", () => ({
           String.fromCharCode(96).repeat(3),
       };
     yield { type: "usage", input: 9, output: 5 };
+    yield {
+      type: "finish",
+      reason: fixture.mode === "length" ? "length" : "stop",
+    };
   },
 }));
 let pg: EmbeddedPostgres,
@@ -126,7 +142,7 @@ beforeAll(async () => {
     onnotice: () => {},
   });
   await db.unsafe(
-    "create schema auth;create schema storage;create table auth.users(id uuid primary key);create table storage.buckets(id text primary key,name text,public boolean);create role anon;create role authenticated",
+    "create schema auth;create schema storage;create table auth.users(id uuid primary key, email text, raw_user_meta_data jsonb default '{}', created_at timestamptz default now());create table storage.buckets(id text primary key,name text,public boolean);create role anon;create role authenticated",
   );
   await db.begin(async (tx) => {
     await tx.unsafe(
@@ -149,7 +165,14 @@ beforeAll(async () => {
       "utf8",
     ),
   );
-  await db`insert into auth.users values(${alice}),(${bob})`;
+  await db.unsafe(
+    await readFile(
+      "supabase/migrations/20261206000300_workspace_2.sql",
+      "utf8",
+    ),
+  );
+  await db`insert into auth.users(id,email) values(${alice},'alice@example.com'),(${bob},'bob@example.com'),(${owner},'owner@example.com')`;
+  await db`insert into profiles(id,role) values(${owner},'owner')`;
   await db`update plans set monthly_requests=100,monthly_tokens=100000,max_file_bytes=4096,artifacts=true where id='free'`;
   edge = (await import("../../supabase/functions/sougpt/handler")).handle;
 }, 60000);
@@ -338,8 +361,17 @@ test("edge CORS, maintenance and admin reject unauthorized requests", async () =
     (
       await req("/admin/models/moderato", "PUT", {
         enabled: false,
+        label: "Moderato",
+        description: "",
         model_id: "",
         provider: null,
+        base_url: null,
+        system_prompt: "Sample prompt",
+        generation_parameters: {},
+        max_output_tokens: null,
+        context_window: null,
+        reasoning_mode: "off",
+        include_usage: true,
       })
     ).status,
   ).toBe(200);
@@ -421,4 +453,240 @@ test("serverless PDF extraction preserves text attachments", async () => {
     (await db`select extracted from attachments where name='sample.pdf'`)[0]
       .extracted,
   ).toBe("SouGPT sample");
+});
+
+test("keeps model branding public and lets only entitled or privileged accounts select a model", async () => {
+  await db`update models set model_id='fixture-private-upstream',provider='bangunweb',enabled=false,
+    description='A public description' where id='moderato'`;
+  const status = await (await edgeRequest("/status")).json();
+  const publicModel = status.models.find(
+    (row: { id: string }) => row.id === "moderato",
+  );
+  expect(publicModel).toEqual({
+    id: "moderato",
+    label: "Moderato",
+    description: "A public description",
+    available: false,
+    selectable: false,
+    thinking: false,
+  });
+  expect(JSON.stringify(status)).not.toMatch(
+    /private-upstream|Sample prompt|BangunWeb|https:/i,
+  );
+  expect((await req("/admin/models", "GET", undefined, bob)).status).toBe(403);
+  const account = await (await req("/account", "GET", undefined, owner)).json();
+  expect(
+    account.models.find((item: { id: string }) => item.id === "moderato"),
+  ).toMatchObject({ selectable: true, available: false });
+  expect((await req("/conversations", "POST", {}, bob)).status).toBe(201);
+  const chat = await (await req("/conversations", "POST", {}, bob)).json();
+  const body = {
+    requestId: crypto.randomUUID(),
+    model: "moderato",
+    parent: null,
+    text: "Hi",
+  };
+  expect(
+    (await req("/conversations/" + chat.id + "/generate", "POST", body, bob))
+      .status,
+  ).toBe(503);
+  const adminChat = await (
+    await req("/conversations", "POST", {}, owner)
+  ).json();
+  expect(
+    await (
+      await req(
+        "/conversations/" + adminChat.id + "/generate",
+        "POST",
+        body,
+        owner,
+      )
+    ).text(),
+  ).toContain("Sample response");
+  await db`update models set enabled=true where id='moderato'`;
+  expect(
+    (
+      await req(
+        "/conversations/" + adminChat.id + "/generate",
+        "POST",
+        { ...body, requestId: crypto.randomUUID() },
+        owner,
+      )
+    ).status,
+  ).toBe(403);
+  await db`update models set enabled=false where id='moderato'`;
+});
+
+test("only the owner can manage admin roles and the owner account is protected", async () => {
+  expect(
+    (await req("/admin/users/" + bob, "PUT", { role: "admin" }, alice)).status,
+  ).toBe(403);
+  expect(
+    (await req("/admin/users/" + owner, "PUT", { suspended: true }, alice))
+      .status,
+  ).toBe(403);
+  expect((await req("/account", "DELETE", undefined, owner)).status).toBe(403);
+  expect(
+    (await req("/admin/users/" + bob, "PUT", { role: "admin" }, owner)).status,
+  ).toBe(200);
+  expect((await req("/admin", "GET", undefined, bob)).status).toBe(200);
+  expect(
+    (await req("/admin/users/" + bob, "PUT", { role: "user" }, owner)).status,
+  ).toBe(200);
+  expect((await req("/admin", "GET", undefined, bob)).status).toBe(403);
+  expect(
+    await db`select action from audit_logs where target=${bob} and action='user.role'`,
+  ).toHaveLength(2);
+  const listing = await (
+    await req("/admin/users?q=bob", "GET", undefined, owner)
+  ).json();
+  expect(listing.users).toMatchObject([
+    { id: bob, email: "bob@example.com", role: "user", plan: "free" },
+  ]);
+  expect(await db`select plan from subscriptions where owner=${bob}`).toEqual([
+    { plan: "free" },
+  ]);
+});
+
+test("titles stay temporary for greetings, are generated once, and preserve manual renames", async () => {
+  const chat = await (await req("/conversations", "POST", {})).json();
+  const send = (text: string, parent: string | null) =>
+    req("/conversations/" + chat.id + "/generate", "POST", {
+      requestId: crypto.randomUUID(),
+      model: "vivace",
+      parent,
+      text,
+    });
+  await (await send("Hello!", null)).text();
+  expect(
+    (
+      await db`select title,title_attempts from conversations where id=${chat.id}`
+    )[0],
+  ).toEqual({
+    title: "Percakapan baru",
+    title_attempts: 0,
+  });
+  const afterGreeting = await (await req("/conversations/" + chat.id)).json();
+  await (
+    await send("Make an architecture diagram", afterGreeting.messages.at(-1).id)
+  ).text();
+  await vi.waitFor(async () => {
+    expect(
+      (await db`select title from conversations where id=${chat.id}`)[0].title,
+    ).toBe("Diagram Architecture");
+  });
+  expect(
+    (await req("/conversations/" + chat.id, "PATCH", { title: "Custom name" }))
+      .status,
+  ).toBe(200);
+  const afterRename = await (await req("/conversations/" + chat.id)).json();
+  await (
+    await send(
+      "Update the architecture diagram",
+      afterRename.messages.at(-1).id,
+    )
+  ).text();
+  expect(
+    (
+      await db`select title,title_state,title_attempts from conversations where id=${chat.id}`
+    )[0],
+  ).toEqual({
+    title: "Custom name",
+    title_state: "manual",
+    title_attempts: 1,
+  });
+});
+
+test("records output-limit termination as truncated and preserves the partial message", async () => {
+  const chat = await (await req("/conversations", "POST", {})).json();
+  fixture.mode = "length";
+  try {
+    const response = await req(
+      "/conversations/" + chat.id + "/generate",
+      "POST",
+      {
+        requestId: crypto.randomUUID(),
+        model: "vivace",
+        parent: null,
+        text: "Hi",
+      },
+    );
+    expect(await response.text()).toContain("event: truncated");
+    const result = await (await req("/conversations/" + chat.id)).json();
+    expect(result.messages.at(-1)).toMatchObject({
+      state: "truncated",
+      content: "Sample response",
+    });
+  } finally {
+    fixture.mode = "text";
+  }
+});
+
+test("saves arbitrary model prompts with version history and rolls them back without changing public model state", async () => {
+  const endpoint = "/admin/models/moderato";
+  const response = await (
+    await req("/admin/models", "GET", undefined, owner)
+  ).json();
+  const model = response.models.find(
+    (entry: { id: string }) => entry.id === "moderato",
+  );
+  const prompt =
+    '<rules>\n  {"format": "Markdown"}\n  {{user_preference}}\n</rules>\n';
+  const form = {
+    ...model,
+    system_prompt: prompt,
+    generation_parameters: { temperature: 0.25 },
+  };
+  expect((await req(endpoint, "PUT", form, owner)).status).toBe(200);
+  const updated = await (
+    await req("/admin/models", "GET", undefined, owner)
+  ).json();
+  expect(
+    updated.models.find((entry: { id: string }) => entry.id === "moderato"),
+  ).toMatchObject({
+    system_prompt: prompt,
+    generation_parameters: { temperature: 0.25 },
+    credential: "••••••••",
+  });
+  const versions = await (
+    await req(endpoint + "/prompts", "GET", undefined, owner)
+  ).json();
+  expect(versions.length).toBeGreaterThan(1);
+  expect(
+    (
+      await req(
+        endpoint + "/prompts/" + versions[1].id + "/rollback",
+        "POST",
+        {},
+        owner,
+      )
+    ).status,
+  ).toBe(200);
+  const [saved] =
+    await db`select system_prompt,enabled from models where id='moderato'`;
+  expect(saved).toMatchObject({
+    system_prompt: model.system_prompt,
+    enabled: false,
+  });
+  expect((await req(endpoint + "/test", "POST", {}, owner)).status).toBe(200);
+  expect(
+    (await db`select enabled from models where id='moderato'`)[0].enabled,
+  ).toBe(false);
+});
+
+test("distinguishes verified token pairs from reservations and resets quota without deleting usage", async () => {
+  const verified = crypto.randomUUID(),
+    unverified = crypto.randomUUID();
+  await db`insert into usage_events(id,owner,model,input_tokens,output_tokens,reserved) values
+    (${verified},${bob},'vivace',20,10,50),(${unverified},${bob},'vivace',30,null,60)`;
+  const before = await (await req("/account", "GET", undefined, bob)).json();
+  expect(before.usage).toMatchObject([
+    { requests: 2, input: "20", output: "10", verified: 1, reserved: "60" },
+  ]);
+  expect(
+    (await req("/admin/users/" + bob, "PUT", { reset: true }, owner)).status,
+  ).toBe(200);
+  const after = await (await req("/account", "GET", undefined, bob)).json();
+  expect(after.usage).toHaveLength(0);
+  expect(after.lifetime).toBe(before.lifetime);
 });

@@ -1,10 +1,10 @@
-import { listModels } from "../_shared/models.ts";
+import { listModels, publicModel, type Role } from "../_shared/models.ts";
 import { createClient } from "@supabase/supabase-js";
 import { HTTPException } from "hono/http-exception";
 import { env } from "../_shared/env.ts";
 import { sql } from "../_shared/db.ts";
 export { env, sql };
-export type Api = { Variables: { owner: string; admin: boolean } };
+export type Api = { Variables: { owner: string; admin: boolean; role: Role } };
 export const auth =
   env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY
     ? createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
@@ -32,35 +32,25 @@ export async function own(owner: string, id: string) {
   return row ?? fail(404, "Conversation not found");
 }
 export async function plan(owner: string) {
-  const [p] =
-    await sql`select * from sougpt.plans where id=coalesce((select plan from sougpt.subscriptions where owner=${owner} and expires_at>now()),'free')`;
+  const [p] = await sql`select plans.*,
+    coalesce(profiles.request_override, plans.monthly_requests) as monthly_requests,
+    coalesce(profiles.token_override, plans.monthly_tokens) as monthly_tokens,
+    (profiles.request_override is null and plans.unlimited_requests) as unlimited_requests,
+    greatest(date_trunc('month',now()), profiles.quota_reset_at) as quota_start
+    from sougpt.profiles join sougpt.plans on plans.id=coalesce(
+      (select plan from sougpt.subscriptions where owner=${owner} and expires_at>now()),'free')
+    where profiles.id=${owner}`;
   return p;
 }
-export async function models() {
-  const rows = env.SUPABASE_DB_URL
-    ? await listModels()
-    : [
-        { id: "vivace", label: "Vivace", provider: "bangunweb", enabled: true },
-        { id: "moderato", label: "Moderato", enabled: false },
-      ];
-  return rows.map((r) => {
-    const modelId =
-      ("model_id" in r ? r.model_id : "") ||
-      (r.id === "vivace" ? env.BANGUNWEB_MODEL : "");
-    return {
-      id: r.id,
-      label: r.label,
-      provider: r.provider === "bangunweb" ? "BangunWeb AI Router" : null,
-      modelId,
-      thinking: !!modelId && modelId === env.BANGUNWEB_THINKING_MODEL,
-      available: Boolean(
-        r.enabled &&
-        r.provider === "bangunweb" &&
-        modelId &&
-        env.BANGUNWEB_API_KEY &&
-        auth &&
-        env.SUPABASE_DB_URL,
-      ),
-    };
-  });
+export async function models(role: Role = "user", entitled?: string[]) {
+  if (env.SUPABASE_DB_URL)
+    return (await listModels()).map((row) => publicModel(row, role, entitled));
+  return ["vivace", "moderato"].map((id) => ({
+    id,
+    label: id === "vivace" ? "Vivace" : "Moderato",
+    description: "",
+    available: false,
+    selectable: false,
+    thinking: false,
+  }));
 }
