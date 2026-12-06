@@ -46,6 +46,8 @@ import {
 import { createStore } from "zustand";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { Confirm, Feedback, Skeleton } from "./Controls";
+import { DashboardBoundary, DashboardError } from "./DashboardBoundary";
+import { accountQuery, statusQuery } from "./dashboardData";
 import { Popover } from "./Popover";
 import {
   Answer,
@@ -61,8 +63,6 @@ import {
   base,
   store,
   type Chat,
-  type AccountData,
-  type Status,
   type Summary,
   type Version,
   publicAuth,
@@ -155,16 +155,8 @@ export default function App() {
     bottom = useRef<HTMLDivElement>(null),
     follow = useRef(true),
     urls = useRef(new Set<string>());
-  const status = useQuery({
-    queryKey: ["status"],
-    queryFn: () => api<Status>("/status"),
-    enabled: publicAuth,
-  });
-  const account = useQuery({
-    queryKey: ["account", email],
-    queryFn: () => api<AccountData>("/api/account"),
-    enabled: !!token,
-  });
+  const status = useQuery({ ...statusQuery, enabled: publicAuth });
+  const account = useQuery(accountQuery(email, token));
   const [submittedSearch, setSubmittedSearch] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setSubmittedSearch(search.trim()), 300);
@@ -193,7 +185,19 @@ export default function App() {
     displayedPath = active ? branch(records, active.parent) : path;
   const draft = drafts[cid] || "",
     attached = files[cid] || [],
-    models = account.data?.models || status.data?.models || choices;
+    publicModels = status.data?.models || choices,
+    accountData = account.data,
+    models =
+      accountData?.version === "current"
+        ? accountData.models
+        : accountData?.version === "legacy"
+          ? publicModels.map((model) => ({
+              ...model,
+              selectable:
+                model.selectable &&
+                accountData.entitledModels.includes(model.id),
+            }))
+          : publicModels;
   const [limit, setLimit] = useState(60),
     [thinking, setThinking] = useState(false);
   function setDraft(s: string) {
@@ -633,14 +637,23 @@ export default function App() {
         </header>
         {!authReady || (token && account.isPending) ? (
           <Skeleton label="Memeriksa akses" />
+        ) : account.error ? (
+          <DashboardError
+            message={account.error.message}
+            retry={() => void account.refetch()}
+            busy={account.isFetching}
+          />
         ) : account.data?.admin ? (
-          <Suspense fallback={<Skeleton label="Memuat dashboard" />}>
-            <Admin role={account.data.role} />
-          </Suspense>
+          <DashboardBoundary
+            key={email}
+            message="Dashboard administrasi tidak dapat ditampilkan."
+          >
+            <Suspense fallback={<Skeleton label="Memuat dashboard" />}>
+              <Admin role={account.data.role} />
+            </Suspense>
+          </DashboardBoundary>
         ) : (
-          <Feedback error>
-            {account.error?.message || "Akses administrator diperlukan."}
-          </Feedback>
+          <Feedback error>Akses administrator diperlukan.</Feedback>
         )}
       </main>
     );
@@ -1194,16 +1207,21 @@ export default function App() {
                 ))}
               </div>
             ) : (
-              <Account
-                key={modal + authMode}
-                initialMode={authMode}
-                section={modal}
-                theme={theme}
-                setTheme={setTheme}
-                open={openSection}
-                configured={publicAuth && !!status.data?.accountConfigured}
-                checkout={!!status.data?.checkout}
-              />
+              <DashboardBoundary
+                key={modal + authMode + email}
+                message="Panel akun tidak dapat ditampilkan."
+              >
+                <Account
+                  publicModels={publicModels}
+                  initialMode={authMode}
+                  section={modal}
+                  theme={theme}
+                  setTheme={setTheme}
+                  open={openSection}
+                  configured={publicAuth && !!status.data?.accountConfigured}
+                  checkout={!!status.data?.checkout}
+                />
+              </DashboardBoundary>
             )}
           </Suspense>
         </Dialog>

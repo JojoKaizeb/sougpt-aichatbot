@@ -690,3 +690,42 @@ test("distinguishes verified token pairs from reservations and resets quota with
   expect(after.usage).toHaveLength(0);
   expect(after.lifetime).toBe(before.lifetime);
 });
+
+test("dashboard decoders consume the current Edge Function's database-backed account and Admin responses", async () => {
+  const { decodeAccount } = await import("../../apps/web/src/dashboardData");
+  const { decodeAdminOverview } = await import("../../apps/web/src/adminData");
+  const before = await req("/account", "GET", undefined, bob);
+  expect(before.status).toBe(200);
+  expect(decodeAccount(await before.json())).toMatchObject({
+    version: "current",
+    role: "user",
+    usage: [],
+  });
+  await db`insert into usage_events(id,owner,model,input_tokens,output_tokens,reserved) values
+    (${crypto.randomUUID()},${bob},'vivace',31,19,99)`;
+  const after = await req("/account", "GET", undefined, bob);
+  expect(decodeAccount(await after.json())).toMatchObject({
+    version: "current",
+    models: expect.arrayContaining([expect.objectContaining({ id: "vivace" })]),
+    usage: [
+      { requests: 1, input: "31", output: "19", verified: 1, reserved: null },
+    ],
+  });
+  const [registered] = await db`select count(*)::int as users from auth.users`;
+  const [requests] = await db`select count(*) as requests from usage_events`;
+  const [input] =
+    await db`select sum(input_tokens) filter(where output_tokens is not null) as input from usage_events where model='vivace'`;
+  const adminResponse = await req("/admin", "GET", undefined, owner);
+  expect(adminResponse.status).toBe(200);
+  const parsed = decodeAdminOverview(await adminResponse.json());
+  expect(parsed).toMatchObject({
+    version: "current",
+    totals: { users: registered.users },
+  });
+  expect(
+    parsed.usage.reduce((sum, row) => sum + BigInt(row.requests), 0n),
+  ).toBe(BigInt(requests.requests));
+  expect(parsed.usage.find((row) => row.id === "vivace")?.input).toBe(
+    input.input,
+  );
+});

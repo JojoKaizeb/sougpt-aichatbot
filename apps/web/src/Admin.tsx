@@ -9,6 +9,19 @@ import {
 } from "lucide-react";
 import { Dialog } from "../../../packages/ui/Dialog";
 import { api } from "./data";
+import { dashboardRequest } from "./dashboardData";
+import { DashboardError } from "./DashboardBoundary";
+import {
+  adminUsers,
+  adminPlans,
+  adminModels,
+  promptVersions,
+  getAdminOverview,
+  type AdminOverview,
+  type AdminModel,
+  type Plan,
+  type User,
+} from "./adminData";
 import { Confirm, Feedback, Select, Skeleton, Switch } from "./Controls";
 
 const PromptEditor = lazy(() => import("./PromptEditor"));
@@ -19,56 +32,6 @@ const tabs = [
   ["Model", CircuitBoard],
 ] as const;
 type Role = "owner" | "admin" | "user";
-type User = {
-  id: string;
-  email: string;
-  name: string;
-  created_at: string;
-  role: Role;
-  suspended: boolean;
-  plan: string;
-  expires_at: string | null;
-  requests: number;
-  input: string | null;
-  output: string | null;
-  request_override: number | null;
-  token_override: string | null;
-};
-type Plan = {
-  id: string;
-  name: string;
-  monthly_requests: number | null;
-  unlimited_requests: boolean;
-  monthly_tokens: string | null;
-  max_file_bytes: number;
-  artifacts: boolean;
-  models: string[];
-  price_minor: number | null;
-  currency: string | null;
-  interval_months: number | null;
-};
-type AdminModel = {
-  id: string;
-  label: string;
-  description: string;
-  provider: string | null;
-  model_id: string | null;
-  base_url: string | null;
-  enabled: boolean;
-  credential: string | null;
-  system_prompt: string;
-  generation_parameters: Record<string, number | string>;
-  max_output_tokens: number | null;
-  context_window: number | null;
-  reasoning_mode: string;
-  include_usage: boolean;
-};
-type UsageRow = {
-  id: string;
-  requests: number;
-  input: string | null;
-  output: string | null;
-};
 const num = new Intl.NumberFormat("id-ID");
 const readable = (value: string | number | bigint | null) =>
   value === null ? "—" : num.format(BigInt(value));
@@ -126,43 +89,27 @@ function useSave() {
   };
 }
 
-function Overview() {
-  const query = useQuery({
-    queryKey: ["admin", "overview"],
-    queryFn: () =>
-      api<{
-        totals: { users: number; active: number };
-        usage: UsageRow[];
-        plans: { id: string; users: number }[];
-        recent: { id: string; day: string; requests: number }[];
-        activity: { action: string; target: string; created_at: string }[];
-      }>("/api/admin"),
-  });
-  if (!query.data)
-    return query.error ? (
-      <Feedback error>{query.error.message}</Feedback>
-    ) : (
-      <Skeleton label="Memuat ringkasan" />
-    );
-  const { totals, usage, plans, recent, activity } = query.data;
-  const verified = usage.some(
-    (row) => row.input !== null && row.output !== null,
-  );
-  const tokens = usage.reduce(
-    (total, row) => total + BigInt(row.input ?? 0) + BigInt(row.output ?? 0),
-    0n,
+function Overview({ data }: { data: AdminOverview }) {
+  const { usage, activity } = data;
+  const current = data.version === "current" ? data : null;
+  const tokens = usage.reduce<bigint | null>(
+    (total, row) =>
+      row.input === null || row.output === null
+        ? total
+        : (total ?? 0n) + BigInt(row.input) + BigInt(row.output),
+    null,
   );
   return (
     <div className="admin-grid">
       <div className="stat-grid admin-stats">
         {[
-          ["Pengguna terdaftar", totals.users],
-          ["Pengguna aktif · 30 hari", totals.active],
+          ["Pengguna terdaftar", current?.totals.users ?? null],
+          ["Pengguna aktif · 30 hari", current?.totals.active ?? null],
           [
             "Total permintaan",
-            usage.reduce((total, row) => total + row.requests, 0),
+            usage.reduce((total, row) => total + BigInt(row.requests), 0n),
           ],
-          ["Token terverifikasi", verified ? tokens : null],
+          ["Token terverifikasi", tokens],
         ].map(([label, value]) => (
           <div key={String(label)}>
             <span>{label}</span>
@@ -170,26 +117,28 @@ function Overview() {
           </div>
         ))}
       </div>
-      <section>
-        <h2>Distribusi langganan</h2>
-        {plans.length ? (
-          <ul className="activity-bars">
-            {plans.map((plan) => (
-              <li key={plan.id}>
-                <span>{labels[plan.id] ?? plan.id}</span>
-                <progress
-                  max={Math.max(1, totals.users)}
-                  value={plan.users}
-                  aria-label={labels[plan.id] ?? plan.id}
-                />
-                <strong>{readable(plan.users)}</strong>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">Belum ada pengguna.</p>
-        )}
-      </section>
+      {current && (
+        <section>
+          <h2>Distribusi langganan</h2>
+          {current.plans.length ? (
+            <ul className="activity-bars">
+              {current.plans.map((plan) => (
+                <li key={plan.id}>
+                  <span>{labels[plan.id] ?? plan.id}</span>
+                  <progress
+                    max={Math.max(1, current.totals.users)}
+                    value={plan.users}
+                    aria-label={labels[plan.id] ?? plan.id}
+                  />
+                  <strong>{readable(plan.users)}</strong>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">Belum ada pengguna.</p>
+          )}
+        </section>
+      )}
       <section>
         <h2>Penggunaan model</h2>
         <div className="table-scroll">
@@ -216,25 +165,29 @@ function Overview() {
         </div>
         {!usage.length && <p className="muted">Belum ada permintaan.</p>}
       </section>
-      <section>
-        <h2>Permintaan · 7 hari terakhir</h2>
-        <ul className="activity-bars">
-          {recent.map((row) => (
-            <li key={row.day + row.id}>
-              <span>
-                {date(row.day)} · {labels[row.id] ?? row.id}
-              </span>
-              <progress
-                aria-label={labels[row.id] ?? row.id}
-                max={Math.max(...recent.map((item) => item.requests))}
-                value={row.requests}
-              />
-              <strong>{row.requests}</strong>
-            </li>
-          ))}
-        </ul>
-        {!recent.length && <p className="muted">Belum ada aktivitas baru.</p>}
-      </section>
+      {current && (
+        <section>
+          <h2>Permintaan · 7 hari terakhir</h2>
+          <ul className="activity-bars">
+            {current.recent.map((row) => (
+              <li key={row.day + row.id}>
+                <span>
+                  {date(row.day)} · {labels[row.id] ?? row.id}
+                </span>
+                <progress
+                  aria-label={labels[row.id] ?? row.id}
+                  max={Math.max(...current.recent.map((item) => item.requests))}
+                  value={row.requests}
+                />
+                <strong>{row.requests}</strong>
+              </li>
+            ))}
+          </ul>
+          {!current.recent.length && (
+            <p className="muted">Belum ada aktivitas baru.</p>
+          )}
+        </section>
+      )}
       <section>
         <h2>Aktivitas administrasi</h2>
         <ul className="audit-list">
@@ -476,9 +429,11 @@ function UserManagement({ role }: { role: Role }) {
   const result = useQuery({
     queryKey: ["admin", "users", query, page],
     queryFn: () =>
-      api<{ users: User[]; next: boolean }>(
+      dashboardRequest(
         "/api/admin/users?" +
           new URLSearchParams({ q: query, page: String(page) }),
+        adminUsers,
+        "pengguna",
       ),
   });
   const active = result.data?.users.find((user) => user.id === selected);
@@ -497,9 +452,15 @@ function UserManagement({ role }: { role: Role }) {
           />
         </label>
       </div>
-      {result.error && <Feedback error>{result.error.message}</Feedback>}
+      {result.error && (
+        <DashboardError
+          message={result.error.message}
+          retry={() => void result.refetch()}
+          busy={result.isFetching}
+        />
+      )}
       {!result.data && !result.error && <Skeleton label="Memuat pengguna" />}
-      {result.data && (
+      {result.data && !result.error && (
         <>
           <div className="table-scroll">
             <table className="data-table">
@@ -700,34 +661,44 @@ function PlanEditor({
 function PlanManagement() {
   const result = useQuery({
     queryKey: ["admin", "plans"],
-    queryFn: () => api<Plan[]>("/api/admin/plans"),
+    queryFn: () => dashboardRequest("/api/admin/plans", adminPlans, "paket"),
   });
   const models = useQuery({
     queryKey: ["admin", "models"],
-    queryFn: () =>
-      api<{ models: AdminModel[]; presets: Record<string, string> }>(
-        "/api/admin/models",
-      ),
+    queryFn: () => dashboardRequest("/api/admin/models", adminModels, "model"),
   });
   const [selected, setSelected] = useState("free");
-  const plan = result.data?.find((item) => item.id === selected);
+  const plan =
+    result.data?.find((item) => item.id === selected) ?? result.data?.[0];
   const modelLabels = Object.fromEntries(
     models.data?.models.map((model) => [model.id, model.label]) ?? [],
   );
-  if (result.error || models.error)
-    return <Feedback error>{(result.error || models.error)?.message}</Feedback>;
+  const error = result.error ?? models.error;
+  if (error)
+    return (
+      <DashboardError
+        message={error.message}
+        retry={() => {
+          void result.refetch();
+          void models.refetch();
+        }}
+        busy={result.isFetching || models.isFetching}
+      />
+    );
   return (
     <section className="form-stack">
       <h2>Konfigurasi paket</h2>
-      {!plan || !models.data ? (
+      {!result.data || !models.data ? (
         <Skeleton label="Memuat paket" />
+      ) : !plan ? (
+        <p className="muted">Belum ada paket.</p>
       ) : (
         <>
           <div className="segmented" aria-label="Paket">
             {result.data?.map((item) => (
               <button
                 key={item.id}
-                aria-pressed={item.id === selected}
+                aria-pressed={item.id === plan.id}
                 onClick={() => setSelected(item.id)}
               >
                 {item.name}
@@ -761,8 +732,10 @@ function ModelEditor({
     queryKey: ["admin", "prompts", model.id, before],
     enabled: history,
     queryFn: () =>
-      api<{ id: string; created_at: string }[]>(
+      dashboardRequest(
         endpoint + "/prompts" + (before ? "?before=" + before : ""),
+        promptVersions,
+        "riwayat prompt",
       ),
   });
   useEffect(() => {
@@ -1060,19 +1033,22 @@ function ModelEditor({
 function ModelManagement() {
   const result = useQuery({
     queryKey: ["admin", "models"],
-    queryFn: () =>
-      api<{ models: AdminModel[]; presets: Record<string, string> }>(
-        "/api/admin/models",
-      ),
+    queryFn: () => dashboardRequest("/api/admin/models", adminModels, "model"),
   });
   const [selected, setSelected] = useState("vivace");
-  const model = result.data?.models.find((model) => model.id === selected);
-  if (!result.data || !model)
-    return result.error ? (
-      <Feedback error>{result.error.message}</Feedback>
-    ) : (
-      <Skeleton label="Memuat model" />
+  const model =
+    result.data?.models.find((model) => model.id === selected) ??
+    result.data?.models[0];
+  if (result.error)
+    return (
+      <DashboardError
+        message={result.error.message}
+        retry={() => void result.refetch()}
+        busy={result.isFetching}
+      />
     );
+  if (!result.data) return <Skeleton label="Memuat model" />;
+  if (!model) return <p className="muted">Belum ada model.</p>;
   return (
     <section className="form-stack">
       <h2>Konfigurasi model</h2>
@@ -1080,7 +1056,7 @@ function ModelManagement() {
         {result.data.models.map((item) => (
           <button
             key={item.id}
-            aria-pressed={item.id === selected}
+            aria-pressed={item.id === model.id}
             onClick={() => setSelected(item.id)}
           >
             {item.label}
@@ -1094,10 +1070,25 @@ function ModelManagement() {
 
 export default function Admin({ role }: { role: Role }) {
   const [tab, setTab] = useState<(typeof tabs)[number][0]>("Ringkasan");
+  const query = useQuery({
+    queryKey: ["admin", "overview"],
+    queryFn: getAdminOverview,
+  });
+  const data = query.data;
+  if (query.error)
+    return (
+      <DashboardError
+        message={query.error.message}
+        retry={() => void query.refetch()}
+        busy={query.isFetching}
+      />
+    );
+  if (!data) return <Skeleton label="Memuat ringkasan" />;
+  const legacy = data.version === "legacy";
   return (
     <div className="admin-layout">
       <nav aria-label="Halaman administrasi">
-        {tabs.map(([label, Icon]) => (
+        {(legacy ? tabs.slice(0, 1) : tabs).map(([label, Icon]) => (
           <button
             key={label}
             aria-current={tab === label ? "page" : undefined}
@@ -1109,10 +1100,16 @@ export default function Admin({ role }: { role: Role }) {
         ))}
       </nav>
       <div className="admin-content" key={tab}>
-        {tab === "Ringkasan" && <Overview />}
-        {tab === "Pengguna" && <UserManagement role={role} />}
-        {tab === "Paket" && <PlanManagement />}
-        {tab === "Model" && <ModelManagement />}
+        {legacy && (
+          <Feedback>
+            Server masih menggunakan versi lama. Perbarui Supabase Edge Function
+            untuk melihat statistik lengkap dan membuka pengaturan administrasi.
+          </Feedback>
+        )}
+        {(legacy || tab === "Ringkasan") && <Overview data={data} />}
+        {!legacy && tab === "Pengguna" && <UserManagement role={role} />}
+        {!legacy && tab === "Paket" && <PlanManagement />}
+        {!legacy && tab === "Model" && <ModelManagement />}
       </div>
     </div>
   );

@@ -12,7 +12,9 @@ import {
   SlidersHorizontal,
   UserRound,
 } from "lucide-react";
-import { store, api, client, type AccountData } from "./data";
+import { store, api, client } from "./data";
+import { accountQuery, type AccountData, type Model } from "./dashboardData";
+import { DashboardError } from "./DashboardBoundary";
 import { Confirm, Feedback, Select, Skeleton } from "./Controls";
 import { download } from "../../../packages/utils/download";
 
@@ -29,7 +31,7 @@ const number = (value: string | number | bigint) =>
 const date = (value: string) =>
   new Date(value).toLocaleDateString("id-ID", { dateStyle: "medium" });
 
-function Usage({ account }: { account: AccountData }) {
+function Usage({ account, models }: { account: AccountData; models: Model[] }) {
   const { usage, plan } = account;
   const used = usage.reduce((total, row) => total + row.requests, 0);
   const verified = usage.reduce((total, row) => total + row.verified, 0);
@@ -170,8 +172,8 @@ function Usage({ account }: { account: AccountData }) {
                 {modelUsage.map((row) => (
                   <tr key={row.id}>
                     <th scope="row">
-                      {account.models.find((model) => model.id === row.id)
-                        ?.label || row.id}
+                      {models.find((model) => model.id === row.id)?.label ||
+                        row.id}
                     </th>
                     <td>{number(row.requests)}</td>
                     <td>{row.verified ? number(row.input) : "—"}</td>
@@ -375,6 +377,7 @@ export default function Account({
   configured,
   checkout,
   initialMode,
+  publicModels,
 }: {
   section: string;
   theme: string;
@@ -383,6 +386,7 @@ export default function Account({
   configured: boolean;
   checkout: boolean;
   initialMode: "Masuk" | "Daftar";
+  publicModels: Model[];
 }) {
   const token = store((s) => s.token),
     email = store((s) => s.email),
@@ -394,12 +398,15 @@ export default function Account({
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [preference, setPreference] = useState("");
-  const query = useQuery({
-    queryKey: ["account", email],
-    queryFn: () => api<AccountData>("/api/account"),
-    enabled: !!token,
-  });
-  const account = query.data;
+  const query = useQuery(accountQuery(email, token));
+  const account = query.error ? undefined : query.data;
+  const accountError = query.error && (
+    <DashboardError
+      message={query.error.message}
+      retry={() => void query.refetch()}
+      busy={query.isFetching}
+    />
+  );
   useEffect(() => {
     setPreference(account?.instructions ?? "");
   }, [account?.instructions]);
@@ -432,11 +439,12 @@ export default function Account({
     );
   if (section === "Penggunaan")
     return account ? (
-      <Usage account={account} />
-    ) : query.error ? (
-      <Feedback error>{query.error.message}</Feedback>
+      <Usage
+        account={account}
+        models={account.version === "current" ? account.models : publicModels}
+      />
     ) : (
-      <Skeleton label="Memuat penggunaan" />
+      (accountError ?? <Skeleton label="Memuat penggunaan" />)
     );
 
   const signedInContent = (
@@ -530,7 +538,7 @@ export default function Account({
           (!token ? (
             signedInContent
           ) : !account ? (
-            <Skeleton label="Memuat preferensi" />
+            (accountError ?? <Skeleton label="Memuat preferensi" />)
           ) : (
             <form
               className="form-stack"
@@ -570,7 +578,7 @@ export default function Account({
           (!token ? (
             signedInContent
           ) : !account ? (
-            <Skeleton label="Memuat pengaturan data" />
+            (accountError ?? <Skeleton label="Memuat pengaturan data" />)
           ) : (
             <>
               <label>
@@ -603,7 +611,7 @@ export default function Account({
           (!token ? (
             signedInContent
           ) : !account ? (
-            <Skeleton label="Memuat akun" />
+            (accountError ?? <Skeleton label="Memuat akun" />)
           ) : (
             <>
               <div className="account-identity">
@@ -677,7 +685,6 @@ export default function Account({
               )}
             </>
           ))}
-        {query.error && <Feedback error>{query.error.message}</Feedback>}
         <Feedback error={feedback.error}>{feedback.message}</Feedback>
       </section>
       {deleting && (

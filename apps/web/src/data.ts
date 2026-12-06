@@ -20,43 +20,6 @@ export const store = create<{
   auth: (token, email, displayName) =>
     set({ token, email, displayName, authReady: true }),
 }));
-export type Model = {
-  id: string;
-  label: string;
-  thinking?: boolean;
-  available: boolean;
-  description: string;
-  selectable: boolean;
-};
-export type AccountData = {
-  retention: number | null;
-  plan: {
-    id: string;
-    name: string;
-    monthly_requests: number | null;
-    unlimited_requests: boolean;
-  };
-  usage: {
-    day: string;
-    model: string;
-    requests: number;
-    input: string | null;
-    output: string | null;
-    verified: number;
-    reserved: string;
-  }[];
-  lifetime: number;
-  reset: string;
-  instructions: string;
-  admin: boolean;
-  role: "owner" | "admin" | "user";
-  models: Model[];
-};
-export type Status = {
-  models: Model[];
-  checkout: boolean;
-  accountConfigured: boolean;
-};
 export type Summary = { id: string; title: string; updated_at: string };
 export type Version = {
   artifact: string;
@@ -86,11 +49,17 @@ export async function api<T>(
     },
     body: body ? JSON.stringify(body) : undefined,
   });
+  const payload = await r.json().catch(() => {
+    if (r.ok) throw new Error("Respons server tidak valid.");
+    return null;
+  });
   if (!r.ok)
     throw new Error(
-      (await r.json().catch(() => ({}))).error || "Layanan tidak tersedia",
+      typeof payload?.error === "string"
+        ? payload.error
+        : "Layanan tidak tersedia",
     );
-  return r.json();
+  return payload;
 }
 export const client = async () => (await import("./supabase")).client;
 
