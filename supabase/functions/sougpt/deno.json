@@ -1,0 +1,18 @@
+{
+  "imports": {
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.120.0",
+    "drizzle-orm": "npm:drizzle-orm@0.44.7",
+    "drizzle-orm/pg-core": "npm:drizzle-orm@0.44.7/pg-core",
+    "drizzle-orm/postgres-js": "npm:drizzle-orm@0.44.7/postgres-js",
+    "eventsource-parser/stream": "npm:eventsource-parser@3.1.1/stream",
+    "hono": "npm:hono@4.13.23",
+    "hono/body-limit": "npm:hono@4.13.23/body-limit",
+    "hono/cors": "npm:hono@4.13.23/cors",
+    "hono/http-exception": "npm:hono@4.13.23/http-exception",
+    "hono/secure-headers": "npm:hono@4.13.23/secure-headers",
+    "hono/streaming": "npm:hono@4.13.23/streaming",
+    "postgres": "npm:postgres@3.4.10",
+    "unpdf": "npm:unpdf@2.2.3",
+    "zod": "npm:zod@4.6.7"
+  }
+}

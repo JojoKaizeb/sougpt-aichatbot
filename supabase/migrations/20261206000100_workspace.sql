@@ -1,0 +1,25 @@
+create schema if not exists sougpt;
+create table if not exists sougpt.profiles (id uuid primary key references auth.users on delete cascade, role text not null default 'user' check(role in ('user','admin')), retention_days integer check(retention_days in (30,90,365)), rate_start timestamptz default now(), rate_count integer default 0, suspended boolean not null default false, created_at timestamptz default now());
+create table if not exists sougpt.providers (id text primary key, label text not null);
+insert into sougpt.providers values ('bangunweb','BangunWeb AI Router') on conflict (id) do nothing;
+create table if not exists sougpt.models (id text primary key check(id in ('vivace','moderato')), label text not null, provider text references sougpt.providers, model_id text, enabled boolean not null);
+insert into sougpt.models values ('vivace','Vivace','bangunweb',null,true), ('moderato','Moderato',null,null,false) on conflict (id) do nothing;
+create table if not exists sougpt.plans (id text primary key, name text not null, monthly_requests integer check(monthly_requests>=0), monthly_tokens bigint check(monthly_tokens>=0), max_file_bytes integer not null default 0, artifacts boolean not null default false, models text[] not null default '{vivace}', price_minor integer, currency text, interval_months integer);
+insert into sougpt.plans(id,name) values ('free','Free'),('plus','Plus'),('pro','Pro') on conflict (id) do nothing;
+create table if not exists sougpt.subscriptions (owner uuid primary key references sougpt.profiles on delete cascade, provider_subscription text, plan text references sougpt.plans not null, expires_at timestamptz not null);
+create table if not exists sougpt.conversations (id uuid primary key default gen_random_uuid(),owner uuid not null references sougpt.profiles on delete cascade,title text not null,instructions text not null default '', created_at timestamptz not null default now(),updated_at timestamptz not null default now(),unique(owner,id));
+create index if not exists conversations_owner_updated_at_idx on sougpt.conversations(owner,updated_at desc);
+create table if not exists sougpt.messages (id uuid primary key default gen_random_uuid(),conversation uuid not null references sougpt.conversations on delete cascade,parent uuid,role text not null check(role in ('user','assistant')),content text not null default '',state text not null,created_at timestamptz default clock_timestamp(),unique(conversation,id),foreign key(conversation,parent) references sougpt.messages(conversation,id));
+create index if not exists messages_conversation_parent_idx on sougpt.messages(conversation,parent);
+create table if not exists sougpt.attachments(id uuid primary key default gen_random_uuid(),owner uuid not null references sougpt.profiles on delete cascade, conversation uuid not null, name text not null,object_key text not null unique, bytes integer not null, extracted text, foreign key(owner,conversation) references sougpt.conversations(owner,id) on delete cascade);
+create table if not exists sougpt.artifacts(id uuid primary key default gen_random_uuid(),conversation uuid not null references sougpt.conversations on delete cascade,title text not null,created_at timestamptz default now(),unique(id,conversation));
+create table if not exists sougpt.artifact_versions(id uuid primary key default gen_random_uuid(),artifact uuid not null, conversation uuid not null, message uuid not null,version integer not null, source jsonb not null,created_at timestamptz default now(), unique(artifact,version), foreign key(artifact,conversation) references sougpt.artifacts(id,conversation) on delete cascade, foreign key(conversation,message) references sougpt.messages(conversation,id) on delete cascade);
+create table if not exists sougpt.usage_events(id uuid primary key,owner uuid not null references sougpt.profiles on delete cascade,model text not null references sougpt.models,input_tokens integer,output_tokens integer,reserved integer not null,created_at timestamptz not null default now());
+create index if not exists usage_events_owner_created_at_idx on sougpt.usage_events(owner,created_at);
+create table if not exists sougpt.user_instructions(owner uuid primary key references sougpt.profiles on delete cascade,content text not null default '');
+create table if not exists sougpt.payment_events(id text primary key,provider text not null,created_at timestamptz default now());
+create table if not exists sougpt.audit_logs(id bigint generated always as identity primary key,actor uuid,action text not null,target text,created_at timestamptz default now());
+do $$ declare t text; begin
+for t in select tablename from pg_tables where schemaname='sougpt' loop execute format('alter table sougpt.%I enable row level security',t); end loop; end $$;
+revoke all on schema sougpt from public, anon, authenticated;
+insert into storage.buckets(id,name,public) values ('sougpt-private','sougpt-private',false) on conflict(id) do nothing;

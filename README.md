@@ -1,34 +1,38 @@
 # SouGPT
 
-Workspace AI berbahasa Indonesia dengan percakapan bercabang, streaming SSE, dan panel Artifact. Vivace menggunakan model DeepSeek yang dipilih operator melalui BangunWeb AI Router. Moderato tampil sebagai model tidak tersedia sampai administrator mengonfigurasinya.
+Workspace AI berbahasa Indonesia dengan percakapan bercabang, streaming SSE, dan Artifact. Netlify menyajikan workspace dan runtime Artifact pada dua origin terpisah. Supabase menangani autentikasi, penyimpanan, PostgreSQL, dan fungsi Edge yang meneruskan generasi ke BangunWeb.
 
-## Mulai secara lokal
+## Deployment
 
-Gunakan Node.js 24 dan pnpm 11.25.0.
+Ikuti [panduan deployment](docs/deployment.md) untuk memakai kembali proyek Supabase, menerapkan migrasi tanpa reset, menyiapkan Secrets, menerbitkan fungsi dan frontend, memasang jadwal retensi, serta memberi akses administrator. [Konfigurasi BangunWeb](docs/bangunweb.md) menjelaskan variabel model dan Thinking.
+
+## Pengembangan lokal
+
+Gunakan Node.js 24 dan pnpm 11.25.0. Workspace dapat dibuka tanpa proyek Supabase, dengan fitur akun dan AI tidak aktif.
 
 ```sh
 pnpm install --frozen-lockfile
-cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env
 pnpm dev
 ```
 
-Web berjalan di `http://localhost:5173`, API di port 3001, dan runtime Artifact di port 5174. Shell web dapat dibuka sebelum layanan eksternal dikonfigurasi. Untuk masuk dan melakukan chat, siapkan [Supabase dan deployment](docs/deployment.md) serta [kredensial BangunWeb](docs/bangunweb.md). Jalankan `pnpm migrate` setelah mengisi koneksi database dan sebelum menggunakan akun.
+Untuk menjalankan stack lokal lengkap, buka Docker, lalu jalankan `npx supabase start` dari root repo. Isi URL dan kunci publik lokal dari output CLI di `apps/web/.env`. Salin `supabase/functions/.env.example` ke `supabase/functions/.env` dan isi konfigurasi BangunWeb untuk pengujian AI. Dari terminal terpisah, jalankan `npx supabase functions serve sougpt --env-file supabase/functions/.env` dan `pnpm runtime` untuk preview Artifact. Workspace berjalan di port 5173 dan runtime Artifact di port 5174. Jika memakai proyek Supabase cloud saat pengembangan, origin lokal harus diizinkan oleh konfigurasi Edge dan Auth pada proyek pengembangan tersebut.
 
-## Modul dan pengujian
-
-- `apps/web` memuat workspace React, pengaturan akun, panel penggunaan, dan admin.
-- `apps/api` menangani autentikasi, kepemilikan, streaming, lampiran, kuota, dan webhook.
-- `apps/artifact-runtime` mengompilasi React di worker dan menjalankan preview di iframe bersandbox pada origin terpisah.
-- `packages` memuat kontrak Zod, integrasi AI, SQL dan Drizzle, konfigurasi, serta komponen yang digunakan bersama.
+## Pemeriksaan
 
 ```sh
 pnpm lint
-pnpm exec tsc --noEmit
 pnpm test
 pnpm build
 pnpm exec playwright install chromium
 pnpm e2e
 ```
 
-Tes Vitest mencakup PostgreSQL sementara dengan fixture autentikasi, Storage, dan provider. Pengujian browser menggunakan build produksi. Riwayat chat versi HTML lama disimpan secara lokal oleh versi tersebut dan tidak dimigrasikan otomatis. Gambar dapat dipratinjau dan disimpan secara privat. Analisis gambar dan PDF hasil pemindaian memerlukan integrasi vision atau OCR. Checkout memakai adapter Stripe hanya ketika dipilih melalui konfigurasi. Integrasi live Supabase, BangunWeb, dan pembayaran perlu diverifikasi dengan akun operator sebelum peluncuran.
+`pnpm test` menjalankan unit test dan integrasi handler Edge dengan PostgreSQL sementara serta fixture Supabase Auth, Storage, dan BangunWeb. Tes browser menggunakan build produksi. Untuk menguji pendaftaran, login, dan pemulihan sesi terhadap fixture di browser, jalankan setelah build runtime berhasil.
+
+```sh
+VITE_SUPABASE_URL=https://fixture.supabase.co VITE_SUPABASE_ANON_KEY=fixture-public-key pnpm build:web
+SOUGPT_AUTH_FIXTURE=1 pnpm e2e --grep 'registers, logs in'
+```
+
+Tes fixture tidak memerlukan proyek Supabase atau kunci model. Pengujian live memerlukan langkah verifikasi produksi di panduan deployment.

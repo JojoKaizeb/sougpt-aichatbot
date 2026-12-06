@@ -1,14 +1,23 @@
-import { listModels } from "../../../packages/database/models";
+import { listModels } from "../_shared/models.ts";
 import { createClient } from "@supabase/supabase-js";
 import { HTTPException } from "hono/http-exception";
-import { env } from "../../../packages/config/env";
-import { sql } from "../../../packages/database/db";
+import { env } from "../_shared/env.ts";
+import { sql } from "../_shared/db.ts";
 export { env, sql };
 export type Api = { Variables: { owner: string; admin: boolean } };
 export const auth =
   env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY
     ? createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
         auth: { persistSession: false, autoRefreshToken: false },
+        global: {
+          fetch: (input, init) => {
+            const timeout = AbortSignal.timeout(15_000);
+            const signal = init?.signal
+              ? AbortSignal.any([init.signal, timeout])
+              : timeout;
+            return fetch(input, { ...init, signal });
+          },
+        },
       })
     : null;
 export function fail(
@@ -19,16 +28,16 @@ export function fail(
 }
 export async function own(owner: string, id: string) {
   const [row] =
-    await sql`select * from conversations where owner=${owner} and id=${id}`;
+    await sql`select * from sougpt.conversations where owner=${owner} and id=${id}`;
   return row ?? fail(404, "Conversation not found");
 }
 export async function plan(owner: string) {
   const [p] =
-    await sql`select * from plans where id=coalesce((select plan from subscriptions where owner=${owner} and expires_at>now()),'free')`;
+    await sql`select * from sougpt.plans where id=coalesce((select plan from sougpt.subscriptions where owner=${owner} and expires_at>now()),'free')`;
   return p;
 }
 export async function models() {
-  const rows = env.DATABASE_URL
+  const rows = env.SUPABASE_DB_URL
     ? await listModels()
     : [
         { id: "vivace", label: "Vivace", provider: "bangunweb", enabled: true },
@@ -43,14 +52,14 @@ export async function models() {
       label: r.label,
       provider: r.provider === "bangunweb" ? "BangunWeb AI Router" : null,
       modelId,
-      thinking: !!modelId && modelId === process.env.BANGUNWEB_THINKING_MODEL,
+      thinking: !!modelId && modelId === env.BANGUNWEB_THINKING_MODEL,
       available: Boolean(
         r.enabled &&
         r.provider === "bangunweb" &&
         modelId &&
         env.BANGUNWEB_API_KEY &&
         auth &&
-        env.DATABASE_URL,
+        env.SUPABASE_DB_URL,
       ),
     };
   });

@@ -1,3 +1,4 @@
+# Static workspace. Privileged routes are served by Supabase Edge Functions.
 [build]
   command = "pnpm build:web"
   publish = "apps/web/dist"

@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import { createHmac } from "node:crypto";
 import { branch, artifact, send } from "../../packages/contracts";
-import { verifySignature } from "../../apps/api/src/billing";
+import { verifySignature } from "../../supabase/functions/sougpt/billing";
 test("active ancestry preserves alternatives and rejects inconsistent parents", () => {
   const nodes = [
     { id: "a", parent: null },

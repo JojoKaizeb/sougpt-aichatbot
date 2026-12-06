@@ -1,7 +1,7 @@
 import { pgSchema, text, boolean } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { desc } from "drizzle-orm";
-import { sql } from "./db";
+import { sql } from "./db.ts";
 const schema = pgSchema("sougpt");
 const model = schema.table("models", {
   id: text().primaryKey(),

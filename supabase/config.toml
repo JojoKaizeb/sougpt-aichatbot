@@ -1,0 +1,6 @@
+project_id = "sougpt"
+
+[functions.sougpt]
+verify_jwt = false
+entrypoint = "./functions/sougpt/index.ts"
+import_map = "./functions/sougpt/deno.json"

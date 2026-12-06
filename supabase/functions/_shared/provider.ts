@@ -1,5 +1,5 @@
 import { EventSourceParserStream } from "eventsource-parser/stream";
-import { env } from "../config/env";
+import { env } from "./env.ts";
 export type Turn = { role: "system" | "user" | "assistant"; content: string };
 export async function* complete(
   model: string,
@@ -18,7 +18,7 @@ export async function* complete(
     body: JSON.stringify({
       model,
       messages,
-      ...(model === process.env.BANGUNWEB_THINKING_MODEL
+      ...(model === env.BANGUNWEB_THINKING_MODEL
         ? { thinking: { type: thinking ? "enabled" : "disabled" } }
         : {}),
       stream: true,

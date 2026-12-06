@@ -1,16 +1,17 @@
+import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { sql, fail, env } from "./core";
+import { sql, fail, env } from "./core.ts";
 const price = (plan: string) =>
-  process.env["STRIPE_PRICE_" + plan.toUpperCase()];
+  plan === "plus" ? env.STRIPE_PRICE_PLUS : env.STRIPE_PRICE_PRO;
 export const billingReady = () =>
-  process.env.PAYMENT_PROVIDER === "stripe" &&
-  !!process.env.PAYMENT_SECRET_KEY &&
-  !!process.env.PAYMENT_WEBHOOK_SECRET;
+  env.PAYMENT_PROVIDER === "stripe" &&
+  !!env.PAYMENT_SECRET_KEY &&
+  !!env.PAYMENT_WEBHOOK_SECRET;
 async function stripe(path: string, data?: URLSearchParams) {
   const res = await fetch("https://api.stripe.com/v1/" + path, {
     method: data ? "POST" : "GET",
-    headers: { Authorization: "Bearer " + process.env.PAYMENT_SECRET_KEY },
+    headers: { Authorization: "Bearer " + env.PAYMENT_SECRET_KEY },
     body: data,
     redirect: "error",
     signal: AbortSignal.timeout(12000),
@@ -49,7 +50,7 @@ export function verifySignature(
 }
 export async function webhook(raw: string, header: string) {
   if (!billingReady()) fail(503, "Payments unavailable");
-  if (!verifySignature(raw, header, process.env.PAYMENT_WEBHOOK_SECRET!))
+  if (!verifySignature(raw, header, env.PAYMENT_WEBHOOK_SECRET!))
     fail(401, "Invalid webhook signature");
   const event = JSON.parse(raw);
   if (
@@ -66,10 +67,10 @@ export async function webhook(raw: string, header: string) {
     .parse(event.data.object.id);
   await sql.begin(async (tx) => {
     const [insert] =
-      await tx`insert into payment_events(id,provider) values(${event.id},'stripe') on conflict do nothing returning id`;
+      await tx`insert into sougpt.payment_events(id,provider) values(${event.id},'stripe') on conflict do nothing returning id`;
     if (!insert) return;
     const owner = z.uuid().parse(event.data.object.metadata.owner);
-    await tx`select id from profiles where id=${owner} for update`;
+    await tx`select id from sougpt.profiles where id=${owner} for update`;
     const sub = await stripe("subscriptions/" + sid),
       item = sub.items?.data?.[0];
     if (sub.metadata?.owner !== owner) fail(400, "Invalid subscription owner");
@@ -77,12 +78,12 @@ export async function webhook(raw: string, header: string) {
       (p) => price(p) && price(p) === item?.price?.id,
     );
     if (!plan || !["active", "trialing"].includes(sub.status)) {
-      await tx`delete from subscriptions where owner=${owner} and provider_subscription=${sid}`;
+      await tx`delete from sougpt.subscriptions where owner=${owner} and provider_subscription=${sid}`;
       return;
     }
     const end = new Date(
       (item.current_period_end ?? sub.current_period_end) * 1000,
     );
-    await tx`insert into subscriptions(owner,plan,expires_at,provider_subscription) values(${owner},${plan},${end},${sid}) on conflict(owner) do update set plan=excluded.plan,expires_at=excluded.expires_at,provider_subscription=excluded.provider_subscription`;
+    await tx`insert into sougpt.subscriptions(owner,plan,expires_at,provider_subscription) values(${owner},${plan},${end},${sid}) on conflict(owner) do update set plan=excluded.plan,expires_at=excluded.expires_at,provider_subscription=excluded.provider_subscription`;
   });
 }

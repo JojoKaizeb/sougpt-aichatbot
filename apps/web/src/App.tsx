@@ -44,6 +44,7 @@ import {
   type Summary,
   type Version,
   publicAuth,
+  listConversations,
 } from "./data";
 const Markdown = lazy(() => import("./Markdown")),
   Account = lazy(() => import("./Account")),
@@ -114,6 +115,7 @@ export default function App() {
   const status = useQuery({
     queryKey: ["status"],
     queryFn: () => api<Status>("/status"),
+    enabled: publicAuth,
   });
   const [submittedSearch, setSubmittedSearch] = useState("");
   useEffect(() => {
@@ -124,13 +126,7 @@ export default function App() {
     queryKey: ["history", email, submittedSearch],
     enabled: !!token,
     initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      api<Summary[]>(
-        "/api/conversations?offset=" +
-          pageParam +
-          "&q=" +
-          encodeURIComponent(submittedSearch),
-      ),
+    queryFn: ({ pageParam }) => listConversations(pageParam, submittedSearch),
     getNextPageParam: (last, all) =>
       last.length === 40 ? all.length * 40 : undefined,
   });
@@ -256,7 +252,10 @@ export default function App() {
           }),
         },
       );
-      if (!r.ok || !r.body) throw Error((await r.json()).error);
+      if (!r.ok || !r.body || !r.headers.get("Content-Type")?.includes("text/event-stream")) {
+        const body = await r.json().catch(() => null);
+        throw Error(body?.error || "Layanan AI tidak dapat memulai streaming.");
+      }
       setDrafts((d) => ({ ...d, [target]: "" }));
       setFiles((f) => ({ ...f, [target]: [] }));
       attached.forEach((f) => {

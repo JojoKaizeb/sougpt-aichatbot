@@ -1,8 +1,11 @@
 import { create } from "zustand";
 import type { Message, Source } from "../../../packages/contracts";
-export const base =
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.DEV ? "http://localhost:3001" : "");
+export const publicAuth = Boolean(
+  import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY,
+);
+export const base = publicAuth
+  ? new URL("/functions/v1/sougpt", import.meta.env.VITE_SUPABASE_URL).href
+  : "";
 export const store = create<{
   token: string;
   email: string;
@@ -47,6 +50,7 @@ export async function api<T>(
   method = "GET",
   body?: unknown,
 ): Promise<T> {
+  if (!publicAuth) throw new Error("Layanan akun belum terhubung.");
   const token = store.getState().token;
   const r = await fetch(base + path, {
     method,
@@ -62,7 +66,13 @@ export async function api<T>(
     );
   return r.json();
 }
-export const publicAuth = !!(
-  import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
-);
 export const client = async () => (await import("./supabase")).client;
+
+export async function listConversations(offset: number, search: string) {
+  const { data, error } = await (await client()).rpc("sougpt_list_conversations", {
+    page_offset: offset,
+    search_text: search,
+  });
+  if (error) throw new Error("Riwayat percakapan tidak dapat dimuat.");
+  return data as Summary[];
+}

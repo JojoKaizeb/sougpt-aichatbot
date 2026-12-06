@@ -9,3 +9,5 @@ playwright-report
 test-results
 apps/artifact-runtime/public/vendor/
 .pnpm-store/
+supabase/.temp/
+supabase/.branches/

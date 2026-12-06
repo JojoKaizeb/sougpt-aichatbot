@@ -17,6 +17,10 @@
     "apps",
     "packages",
     "tests",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "supabase/functions"
+  ],
+  "exclude": [
+    "supabase/functions/sougpt/index.ts"
   ]
 }
