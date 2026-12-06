@@ -11,6 +11,7 @@ export const env = z
         "https://router-cf.bangunweb.com/v1",
       ])
       .default("https://router.bangunweb.com/v1"),
+    PROVIDER_ALLOWED_HOSTS: z.string().default(""),
     BANGUNWEB_API_KEY: z.string().default(""),
     BANGUNWEB_MODEL: z.string().default(""),
     BANGUNWEB_THINKING_MODEL: z.string().default(""),

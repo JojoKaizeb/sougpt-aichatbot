@@ -31,8 +31,8 @@ pnpm e2e
 `pnpm test` menjalankan unit test dan integrasi handler Edge dengan PostgreSQL sementara serta fixture Supabase Auth, Storage, dan BangunWeb. Tes browser menggunakan build produksi. Untuk menguji pendaftaran, login, pemulihan sesi, serta preview Artifact dengan fixture di browser, gunakan build berikut.
 
 ```sh
-VITE_SUPABASE_URL=https://fixture.supabase.co VITE_SUPABASE_ANON_KEY=fixture-public-key pnpm build:web
-SOUGPT_AUTH_FIXTURE=1 pnpm e2e tests/browser/auth.spec.ts tests/browser/artifact.spec.ts
+VITE_SUPABASE_URL=https://fixture.supabase.co VITE_SUPABASE_ANON_KEY=fixture-public-key VITE_GOOGLE_OAUTH=true pnpm build:web
+SOUGPT_AUTH_FIXTURE=1 pnpm e2e
 ```
 
 Tes fixture tidak memerlukan proyek Supabase atau kunci model. Pengujian live memerlukan langkah verifikasi produksi di panduan deployment.

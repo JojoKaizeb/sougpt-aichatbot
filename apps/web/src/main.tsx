@@ -11,7 +11,9 @@ if (publicAuth)
   void client().then((c) =>
     c.auth.onAuthStateChange((event, s) => {
       if (event === "SIGNED_OUT") cache.clear();
-      const name: unknown = s?.user.user_metadata?.display_name;
+      const metadata = s?.user.user_metadata;
+      const name: unknown =
+        metadata?.display_name || metadata?.full_name || metadata?.name;
       store
         .getState()
         .auth(

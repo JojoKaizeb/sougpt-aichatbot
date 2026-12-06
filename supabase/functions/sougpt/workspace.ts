@@ -1,8 +1,8 @@
 import { Buffer } from "node:buffer";
 import { Hono } from "hono";
 import { z } from "zod";
-import { id, artifact } from "../_shared/contracts.ts";
-import { sql, own, plan, fail, auth, type Api } from "./core.ts";
+import { id, artifact, readArtifactSource } from "../_shared/contracts.ts";
+import { sql, own, plan, fail, auth, models, type Api } from "./core.ts";
 export const workspace = new Hono<Api>();
 workspace.get("/conversations", async (c) => {
   const offset = z.coerce
@@ -20,24 +20,27 @@ workspace.get("/conversations", async (c) => {
 });
 workspace.post("/conversations", async (c) => {
   const { title } = z
-    .object({ title: z.string().trim().min(1).max(100) })
+    .object({ title: z.string().trim().min(1).max(100).optional() })
     .parse(await c.req.json());
   const [row] =
-    await sql`insert into sougpt.conversations(owner,title) values(${c.get("owner")},${title}) returning id,title`;
+    await sql`insert into sougpt.conversations(owner,title,title_state) values(${c.get("owner")},${title ?? "Percakapan baru"},${title ? "manual" : "pending"}) returning id,title,updated_at`;
   return c.json(row, 201);
 });
 workspace.get("/conversations/:cid", async (c) => {
   const cid = id.parse(c.req.param("cid")),
     convo = await own(c.get("owner"), cid);
   const messages =
-    await sql`select id,parent,role,content,case when state='streaming' and created_at<now()-interval '3 minutes' then 'failed' else state end as state from sougpt.messages where conversation=${cid} order by created_at,id`;
+    await sql`select id,parent,role,content,case when state='streaming' and created_at<now()-interval '3 minutes' then 'failed' else state end as state,reasoning_summary,reasoning_ms from sougpt.messages where conversation=${cid} order by created_at,id`;
   const versions =
     await sql`select artifact,message,version,source,created_at from sougpt.artifact_versions where conversation=${cid} order by created_at`;
   return c.json({
     title: convo.title,
     instructions: convo.instructions,
     messages,
-    versions,
+    versions: versions.map((version) => ({
+      ...version,
+      source: readArtifactSource(version.source),
+    })),
   });
 });
 workspace.patch("/conversations/:cid", async (c) => {
@@ -50,7 +53,7 @@ workspace.patch("/conversations/:cid", async (c) => {
       instructions: z.string().max(8000).optional(),
     })
     .parse(await c.req.json());
-  await sql`update sougpt.conversations set title=coalesce(${body.title ?? null},title),instructions=coalesce(${body.instructions ?? null},instructions),updated_at=now() where owner=${owner} and id=${cid}`;
+  await sql`update sougpt.conversations set title=coalesce(${body.title ?? null},title),instructions=coalesce(${body.instructions ?? null},instructions),title_state=case when ${body.title !== undefined} then 'manual' else title_state end,updated_at=now() where owner=${owner} and id=${cid}`;
   return c.json({ ok: true });
 });
 async function removeFiles(owner: string, cid?: string) {
@@ -88,7 +91,7 @@ workspace.post("/conversations/:cid/artifact/:aid", async (c) => {
     if (!v) fail(404, "Artifact unavailable");
     if (v.version !== baseVersion)
       fail(409, "A newer version exists. Reopen before saving.");
-    await tx`insert into sougpt.artifact_versions(artifact,conversation,message,version,source) values(${aid},${cid},${v.message},${v.version + 1},${JSON.stringify(source)}::jsonb)`;
+    await tx`insert into sougpt.artifact_versions(artifact,conversation,message,version,source) values(${aid},${cid},${v.message},${v.version + 1},${tx.json(source)})`;
   });
   return c.json({ ok: true });
 });
@@ -96,8 +99,12 @@ workspace.get("/account", async (c) => {
   const owner = c.get("owner"),
     [preferences] =
       await sql`select content from sougpt.user_instructions where owner=${owner}`;
+  const entitlement = await plan(owner);
   const usage =
-    await sql`select created_at::date as day,model,count(*)::int as requests,sum(input_tokens) as input,sum(output_tokens) as output,count(input_tokens)::int as verified,sum(case when input_tokens is null then reserved else 0 end) as reserved from sougpt.usage_events where owner=${owner} and created_at>=date_trunc('month',now()) group by 1,2 order by 1 desc`;
+    await sql`select created_at::date as day,model,count(*)::int as requests,sum(input_tokens) filter(where output_tokens is not null) as input,
+      sum(output_tokens) filter(where input_tokens is not null) as output,
+      count(*) filter(where input_tokens is not null and output_tokens is not null)::int as verified,
+      sum(reserved) filter(where input_tokens is null or output_tokens is null) as reserved from sougpt.usage_events where owner=${owner} and created_at>=${entitlement.quota_start} group by 1,2 order by 1 desc`;
   const [totals] =
     await sql`select count(*)::int as lifetime,date_trunc('month',now())+interval '1 month' as reset from sougpt.usage_events where owner=${owner}`;
   return c.json({
@@ -106,7 +113,14 @@ workspace.get("/account", async (c) => {
     )[0].retention_days,
     admin: c.get("admin"),
     instructions: preferences?.content || "",
-    plan: await plan(owner),
+    role: c.get("role"),
+    plan: {
+      id: entitlement.id,
+      name: entitlement.name,
+      monthly_requests: entitlement.monthly_requests,
+      unlimited_requests: entitlement.unlimited_requests,
+    },
+    models: await models(c.get("role"), entitlement.models),
     usage,
     ...totals,
   });
@@ -145,6 +159,8 @@ workspace.put("/account/instructions", async (c) => {
   return c.json({ ok: true });
 });
 workspace.delete("/account", async (c) => {
+  if (c.get("role") === "owner")
+    fail(403, "Transfer ownership before deleting this account");
   const owner = c.get("owner");
   await removeFiles(owner);
   if ((await auth!.auth.admin.deleteUser(owner)).error)

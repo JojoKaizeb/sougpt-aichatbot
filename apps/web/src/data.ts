@@ -8,22 +8,49 @@ export const base = publicAuth
   : "";
 export const store = create<{
   token: string;
+  authReady: boolean;
   email: string;
   displayName: string;
   auth: (token: string, email: string, displayName: string) => void;
 }>((set) => ({
   token: "",
+  authReady: !publicAuth,
   email: "",
   displayName: "",
-  auth: (token, email, displayName) => set({ token, email, displayName }),
+  auth: (token, email, displayName) =>
+    set({ token, email, displayName, authReady: true }),
 }));
 export type Model = {
   id: string;
   label: string;
   thinking?: boolean;
   available: boolean;
-  provider: string | null;
-  modelId: string;
+  description: string;
+  selectable: boolean;
+};
+export type AccountData = {
+  retention: number | null;
+  plan: {
+    id: string;
+    name: string;
+    monthly_requests: number | null;
+    unlimited_requests: boolean;
+  };
+  usage: {
+    day: string;
+    model: string;
+    requests: number;
+    input: string | null;
+    output: string | null;
+    verified: number;
+    reserved: string;
+  }[];
+  lifetime: number;
+  reset: string;
+  instructions: string;
+  admin: boolean;
+  role: "owner" | "admin" | "user";
+  models: Model[];
 };
 export type Status = {
   models: Model[];
@@ -68,7 +95,9 @@ export async function api<T>(
 export const client = async () => (await import("./supabase")).client;
 
 export async function listConversations(offset: number, search: string) {
-  const { data, error } = await (await client()).rpc("sougpt_list_conversations", {
+  const { data, error } = await (
+    await client()
+  ).rpc("sougpt_list_conversations", {
     page_offset: offset,
     search_text: search,
   });
