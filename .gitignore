@@ -1,0 +1,11 @@
+node_modules
+.env
+.env.*
+!.env.example
+dist
+*.log
+.DS_Store
+playwright-report
+test-results
+apps/artifact-runtime/public/vendor/
+.pnpm-store/

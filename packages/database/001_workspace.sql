@@ -1,0 +1,26 @@
+create schema if not exists sougpt;
+set local search_path = sougpt, public;
+create table profiles (id uuid primary key references auth.users on delete cascade, role text not null default 'user' check(role in ('user','admin')), retention_days integer check(retention_days in (30,90,365)), rate_start timestamptz default now(), rate_count integer default 0, suspended boolean not null default false, created_at timestamptz default now());
+create table providers (id text primary key, label text not null);
+insert into providers values ('bangunweb','BangunWeb AI Router');
+create table models (id text primary key check(id in ('vivace','moderato')), label text not null, provider text references providers, model_id text, enabled boolean not null);
+insert into models values ('vivace','Vivace','bangunweb',null,true), ('moderato','Moderato',null,null,false);
+create table plans (id text primary key, name text not null, monthly_requests integer check(monthly_requests>=0), monthly_tokens bigint check(monthly_tokens>=0), max_file_bytes integer not null default 0, artifacts boolean not null default false, models text[] not null default '{vivace}', price_minor integer, currency text, interval_months integer);
+insert into plans(id,name) values ('free','Free'),('plus','Plus'),('pro','Pro');
+create table subscriptions (owner uuid primary key references profiles on delete cascade, provider_subscription text, plan text references plans not null, expires_at timestamptz not null);
+create table conversations (id uuid primary key default gen_random_uuid(),owner uuid not null references profiles on delete cascade,title text not null,instructions text not null default '', created_at timestamptz not null default now(),updated_at timestamptz not null default now(),unique(owner,id));
+create index on conversations(owner,updated_at desc);
+create table messages (id uuid primary key default gen_random_uuid(),conversation uuid not null references conversations on delete cascade,parent uuid,role text not null check(role in ('user','assistant')),content text not null default '',state text not null,created_at timestamptz default clock_timestamp(),unique(conversation,id),foreign key(conversation,parent) references messages(conversation,id));
+create index on messages(conversation,parent);
+create table attachments(id uuid primary key default gen_random_uuid(),owner uuid not null references profiles on delete cascade, conversation uuid not null, name text not null,object_key text not null unique, bytes integer not null, extracted text, foreign key(owner,conversation) references conversations(owner,id) on delete cascade);
+create table artifacts(id uuid primary key default gen_random_uuid(),conversation uuid not null references conversations on delete cascade,title text not null,created_at timestamptz default now(),unique(id,conversation));
+create table artifact_versions(id uuid primary key default gen_random_uuid(),artifact uuid not null, conversation uuid not null, message uuid not null,version integer not null, source jsonb not null,created_at timestamptz default now(), unique(artifact,version), foreign key(artifact,conversation) references artifacts(id,conversation) on delete cascade, foreign key(conversation,message) references messages(conversation,id) on delete cascade);
+create table usage_events(id uuid primary key,owner uuid not null references profiles on delete cascade,model text not null references models,input_tokens integer,output_tokens integer,reserved integer not null,created_at timestamptz not null default now());
+create index on usage_events(owner,created_at);
+create table user_instructions(owner uuid primary key references profiles on delete cascade,content text not null default '');
+create table payment_events(id text primary key,provider text not null,created_at timestamptz default now());
+create table audit_logs(id bigint generated always as identity primary key,actor uuid,action text not null,target text,created_at timestamptz default now());
+do $$ declare t text; begin
+for t in select tablename from pg_tables where schemaname='sougpt' loop execute format('alter table sougpt.%I enable row level security',t); end loop; end $$;
+revoke all on schema sougpt from public, anon, authenticated;
+insert into storage.buckets(id,name,public) values ('sougpt-private','sougpt-private',false) on conflict(id) do nothing;
